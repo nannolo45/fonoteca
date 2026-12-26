@@ -83,7 +83,9 @@ class PlayerController {
   Future<void> _configure(Map<String, String> extra) async {
     final native = _player.platform;
     if (native is! mk.NativePlayer) return;
-    for (final MapEntry(:key, :value) in {'prefetch-playlist': 'yes', 'gapless-audio': 'yes', 'audio-display': 'no', 'replaygain-clip': 'no', ...extra}.entries) {
+    // media_kit gives up after 5 seconds, less than a sleeping NAS or a distant
+    // one behind a VPN may need to answer.
+    for (final MapEntry(:key, :value) in {'network-timeout': '45', 'prefetch-playlist': 'yes', 'gapless-audio': 'yes', 'audio-display': 'no', 'replaygain-clip': 'no', ...extra}.entries) {
       await setEngineOption(key, value);
     }
   }

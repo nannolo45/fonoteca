@@ -10,6 +10,7 @@ import android.provider.DocumentsContract.Document
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import android.util.Log
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import java.io.FileInputStream
@@ -47,11 +48,14 @@ class SharedFolders private constructor(private val resolver: ContentResolver) {
                             else -> result.notImplemented()
                         }
                     } catch (e: SecurityException) {
+                        Log.w("SharedFolders", "${call.method} was denied", e)
                         result.error("denied", e.message, null)
                     } catch (e: FileNotFoundException) {
+                        Log.w("SharedFolders", "${call.method} found nothing", e)
                         result.error("missing", e.message, null)
                     } catch (e: Exception) {
                         // Other apps can fail in any way they like.
+                        Log.w("SharedFolders", "${call.method} failed", e)
                         result.error("failed", "${e.javaClass.simpleName}: ${e.message}", null)
                     }
                 }
