@@ -31,7 +31,10 @@ class UpdateTile extends StatelessWidget {
 }
 
 /// Offers the update that was found, then follows it until Android takes over.
-Future<void> showUpdate(BuildContext context) => showDialog<void>(
+Future<void> showUpdate(BuildContext context) {
+  // Whatever stopped it last time may be solved by now.
+  if (!updater.busy) updater.cancel();
+  return showDialog<void>(
   context: context,
   builder: (context) => ListenableBuilder(
     listenable: updater,
@@ -86,3 +89,4 @@ Future<void> showUpdate(BuildContext context) => showDialog<void>(
     },
   ),
 );
+}
