@@ -39,9 +39,17 @@ class SettingsPage extends StatelessWidget {
                 leading: Icon(s.remote ? Icons.dns_outlined : (s.auto ? Icons.smartphone_rounded : Icons.folder_outlined)),
                 title: Text(s.name),
                 subtitle: Text(
-                  store.sourceErrors.value[s.name] ?? '${count(counts[s.id] ?? 0, 'song')} · ${_where(s)}',
+                  store.sourceErrors.value.containsKey(s.name)
+                      ? '${store.sourceErrors.value[s.name]}${s.remote ? ' Tap to enter the password.' : ''}'
+                      : '${count(counts[s.id] ?? 0, 'song')} · ${_where(s)}',
                   style: store.sourceErrors.value.containsKey(s.name) ? theme.textTheme.bodySmall!.copyWith(color: theme.colorScheme.error) : null,
                 ),
+                onTap: !s.remote
+                    ? null
+                    : () async {
+                        final password = await askText(context, title: 'Password for ${s.name}', confirm: 'Connect', hint: s.user.isEmpty ? 'Password' : 'Password of ${s.user}', secret: true);
+                        if (password != null) await store.changePassword(s, password);
+                      },
                 trailing: IconButton(tooltip: 'Remove ${s.name}', icon: const Icon(Icons.close_rounded), onPressed: () => _remove(context, s)),
               ),
             Padding(

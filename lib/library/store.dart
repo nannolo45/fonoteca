@@ -4,7 +4,6 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path/path.dart' as p;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:sqlite3/sqlite3.dart' show Database;
@@ -18,6 +17,7 @@ import '../tags/file_update.dart';
 import '../tags/tag_writer.dart';
 import 'database.dart';
 import 'models.dart';
+import 'passwords.dart';
 import 'scanner.dart';
 import 'snapshot.dart';
 
@@ -44,7 +44,7 @@ Future<List<Fix>> _fixes(String path) => Isolate.run(() => findFixes(loadSnapsho
 
 /// The library, its settings and its background jobs.
 class Store extends ChangeNotifier {
-  Store(this.dataDir, {this.secure = const FlutterSecureStorage(), MusicBrainz? online}) : _online = online ?? MusicBrainz() {
+  Store(this.dataDir, {this.passwords = const PasswordStore(), MusicBrainz? online}) : _online = online ?? MusicBrainz() {
     Directory(artDir).createSync(recursive: true);
     db = openDatabase(dbPath);
     for (final r in db.select('SELECT key, value FROM settings')) {
@@ -61,7 +61,7 @@ class Store extends ChangeNotifier {
   }
 
   final String dataDir;
-  final FlutterSecureStorage secure;
+  final PasswordStore passwords;
   final MusicBrainz _online;
   late final Database db;
   late final StreamServer server;
@@ -126,11 +126,7 @@ class Store extends ChangeNotifier {
     await reload();
     _restorePlayer();
     for (final s in sources.where((s) => s.remote)) {
-      try {
-        _passwords[s.id] = await secure.read(key: 'source_${s.id}') ?? '';
-      } on Object {
-        // No keyring: the NAS will ask for the password again.
-      }
+      _passwords[s.id] = await passwords.read(s.id) ?? '';
     }
     if (sources.isNotEmpty) unawaited(scan());
   }
@@ -223,15 +219,23 @@ class Store extends ChangeNotifier {
     final id = db.lastInsertRowId;
     sources = readSources(db);
     if (s.remote) {
-      _passwords[id] = password;
-      try {
-        await secure.write(key: 'source_$id', value: password);
-      } on Object {
-        say('This device has no secure password store, so the NAS password is only kept until you close the app.');
-      }
+      await _keepPassword(id, password);
     }
     notifyListeners();
     unawaited(scan());
+  }
+
+  Future<void> _keepPassword(int id, String password) async {
+    _passwords[id] = password;
+    if (password.isNotEmpty && !await passwords.write(id, password)) {
+      say('This computer has no password store, so the NAS password is only kept until you close the app.');
+    }
+  }
+
+  Future<void> changePassword(SourceInfo s, String password) async {
+    await _keepPassword(s.id, password);
+    await server.reset(s.id);
+    await scan();
   }
 
   Future<void> removeSource(SourceInfo s) async {
@@ -242,13 +246,7 @@ class Store extends ChangeNotifier {
     sources = readSources(db);
     sourceErrors.value = {...sourceErrors.value}..remove(s.name);
     await server.reset(s.id);
-    if (s.remote) {
-      try {
-        await secure.delete(key: 'source_${s.id}');
-      } on Object {
-        // Nothing was stored.
-      }
-    }
+    if (s.remote) await passwords.delete(s.id);
     await reload();
   }
 
@@ -531,12 +529,21 @@ class Store extends ChangeNotifier {
     if (dirty) await reload();
   }
 
+  void _suggest(Iterable<Fix> fixes) {
+    for (final f in fixes) {
+      db.execute('INSERT OR REPLACE INTO suggestions SELECT id, ?, ?, ? FROM tracks WHERE id = ?', [f.field, f.after, f.sure ? 'sure' : 'check', f.trackId]);
+    }
+  }
+
+  void _remember(String key, String result) =>
+      db.execute('INSERT OR REPLACE INTO lookups VALUES(?, ?, ?)', [key, DateTime.now().millisecondsSinceEpoch, result]);
+
   /// Looks one album up. Confident matches fill what is missing, everything
   /// else becomes a suggestion. Returns the match, if there was one.
   Future<AlbumMatch?> lookUpAlbum(Album a, {bool reloadNow = true}) async {
     final m = await _online.matchAlbum(a);
     if (m == null || m.pairs.isEmpty) {
-      db.execute('INSERT OR REPLACE INTO lookups VALUES(?, ?, ?)', [_albumKey(a), DateTime.now().millisecondsSinceEpoch, 'none']);
+      _remember(_albumKey(a), 'none');
       return null;
     }
     final (:fill, :review) = fixesFrom(m);
@@ -550,10 +557,8 @@ class Store extends ChangeNotifier {
     }
     await applyChanges('Filled in online: ${a.title}', changes, reloadNow: false);
     db.execute('BEGIN');
-    for (final f in review) {
-      db.execute('INSERT OR REPLACE INTO suggestions SELECT id, ?, ?, ? FROM tracks WHERE id = ?', [f.field, f.after, f.sure ? 'sure' : 'check', f.trackId]);
-    }
-    db.execute('INSERT OR REPLACE INTO lookups VALUES(?, ?, ?)', [_albumKey(a), DateTime.now().millisecondsSinceEpoch, m.releaseId]);
+    _suggest(review);
+    _remember(_albumKey(a), m.releaseId);
     db.execute('COMMIT');
     if (reloadNow) await reload();
     return m;

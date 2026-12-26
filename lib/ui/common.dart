@@ -254,7 +254,7 @@ void snack(BuildContext context, String text, {String? action, VoidCallback? onA
     );
 }
 
-Future<String?> askText(BuildContext context, {required String title, required String confirm, String initial = '', String? hint}) {
+Future<String?> askText(BuildContext context, {required String title, required String confirm, String initial = '', String? hint, bool secret = false}) {
   final controller = TextEditingController(text: initial)..selection = TextSelection(baseOffset: 0, extentOffset: initial.length);
   return showDialog<String>(
     context: context,
@@ -263,13 +263,14 @@ Future<String?> askText(BuildContext context, {required String title, required S
       content: TextField(
         controller: controller,
         autofocus: true,
+        obscureText: secret,
         decoration: InputDecoration(hintText: hint),
-        textCapitalization: TextCapitalization.sentences,
-        onSubmitted: (v) => Navigator.pop(context, v.trim()),
+        textCapitalization: secret ? TextCapitalization.none : TextCapitalization.sentences,
+        onSubmitted: (v) => Navigator.pop(context, secret ? v : v.trim()),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.pop(context, controller.text.trim()), child: Text(confirm)),
+        FilledButton(onPressed: () => Navigator.pop(context, secret ? controller.text : controller.text.trim()), child: Text(confirm)),
       ],
     ),
   );
