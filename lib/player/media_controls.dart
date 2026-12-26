@@ -22,7 +22,7 @@ Future<void> connectMediaControls(PlayerController player, String Function(Track
       config: const AudioServiceConfig(
         androidNotificationChannelId: 'io.github.nannolo45.fonoteca.playback',
         androidNotificationChannelName: 'Playback',
-        androidNotificationIcon: 'mipmap/ic_launcher',
+        androidNotificationIcon: 'drawable/ic_notification',
         androidStopForegroundOnPause: true,
       ),
     );

@@ -513,15 +513,18 @@ class Store extends ChangeNotifier {
     final recent = {for (final r in db.select('SELECT key FROM lookups WHERE at > ?', [month])) r['key'] as String};
     final todo = library.albums.where((a) => needsLookup(a) && !recent.contains(_albumKey(a))).toList()
       ..sort((a, b) => (a.art.isEmpty ? 0 : 1).compareTo(b.art.isEmpty ? 0 : 1));
-    if (todo.isEmpty) return;
+    final songs = library.tracks.where((t) => t.album.isEmpty && !recent.contains(_songKey(t))).toList();
+    if (todo.isEmpty && songs.isEmpty) return;
     _stopLookup = false;
     var lastReload = DateTime.now();
     var dirty = false;
+    var placed = false;
+    var finished = false;
     var done = 0;
     try {
       for (final a in todo) {
         if (_stopLookup || !autoOnline) break;
-        lookingUp.value = Activity('Looking up ${a.title}', done++, todo.length);
+        lookingUp.value = Activity('Looking up ${a.title}', done++, todo.length + songs.length);
         dirty |= await lookUpAlbum(a, reloadNow: false) != null;
         if (dirty && DateTime.now().difference(lastReload).inSeconds > 8) {
           lastReload = DateTime.now();
@@ -529,13 +532,40 @@ class Store extends ChangeNotifier {
           await reload();
         }
       }
+      for (final t in songs) {
+        if (_stopLookup || !autoOnline) break;
+        lookingUp.value = Activity('Looking up ${t.title}', done++, todo.length + songs.length);
+        placed |= await _lookUpSong(t);
+        if (placed && DateTime.now().difference(lastReload).inSeconds > 8) {
+          lastReload = DateTime.now();
+          await reload();
+        }
+      }
+      finished = !_stopLookup && autoOnline;
     } on Object catch (e) {
       // Offline, or the service is down. The next start picks up here.
       debugPrint('Lookup paused: $e');
     } finally {
       lookingUp.value = null;
     }
-    if (dirty) await reload();
+    if (dirty || placed) await reload();
+    // Songs that now have an album can get its cover.
+    if (placed && finished) await lookUpMissing();
+  }
+
+  static String _songKey(Track t) => 'song:${t.artist}\n${t.title}\n${t.durationMs}';
+
+  /// Finds out which record a stray song belongs to.
+  Future<bool> _lookUpSong(Track t) async {
+    final fixes = await _online.matchSong(t);
+    bool gap(Fix f) => f.before == '' || f.before == 0;
+    final fill = fixes.where((f) => f.sure && gap(f)).toList();
+    await applyChanges('Filled in online: ${t.title}', [for (final f in fill) (trackId: f.trackId, field: f.field, value: f.after)], reloadNow: false);
+    db.execute('BEGIN');
+    _suggest(fixes.where((f) => !(f.sure && gap(f))));
+    _remember(_songKey(t), fixes.isEmpty ? 'none' : 'song');
+    db.execute('COMMIT');
+    return fill.isNotEmpty;
   }
 
   void _suggest(Iterable<Fix> fixes) {

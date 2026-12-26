@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart' hide Tags;
 import 'package:fonoteca/library/models.dart';
 import 'package:fonoteca/library/store.dart';
 import 'package:fonoteca/meta/cleaner.dart';
+import 'package:fonoteca/meta/musicbrainz.dart';
 import 'package:fonoteca/player/player.dart';
 import 'package:fonoteca/tags/byte_source.dart';
 import 'package:fonoteca/tags/tag_reader.dart';
@@ -28,6 +29,28 @@ Future<void> until(bool Function() ready, [String what = 'condition']) async {
   fail('Timed out waiting for $what');
 }
 
+/// Knows a record for every stray song, and no albums.
+class _FakeOnline extends MusicBrainz {
+  final songs = <String>[];
+  final albums = <String>[];
+
+  @override
+  Future<List<Fix>> matchSong(Track t) async {
+    songs.add(t.title);
+    return [
+      Fix(t.id, 'album', t.album, 'Found', FixKind.online),
+      Fix(t.id, 'year', t.year, 1999, FixKind.online, sure: false),
+      Fix(t.id, 'title', t.title, 'Better', FixKind.online),
+    ];
+  }
+
+  @override
+  Future<AlbumMatch?> matchAlbum(Album a) async {
+    albums.add(a.title);
+    return null;
+  }
+}
+
 void main() {
   if (!hasMpv) {
     test('store and player', () {}, skip: 'libmpv is not installed');
@@ -37,8 +60,8 @@ void main() {
   late Store store;
   late PlayerController player;
 
-  Future<Store> open() async {
-    final s = Store('${dir.path}/data');
+  Future<Store> open([MusicBrainz? online]) async {
+    final s = Store('${dir.path}/data', online: online);
     s.set('auto_online', false);
     await s.player.setEngineOption('ao', 'null');
     await s.start();
@@ -178,5 +201,23 @@ void main() {
     expect(await store.suggestions(), isEmpty);
     await store.reload();
     expect(store.library.playlists.single.trackIds, [byTitle('T3').id, byTitle('T1').id]);
+  });
+
+  test('stray songs get their album online, then the album is looked up', () async {
+    final id = byTitle('T1').id;
+    await store.applyChanges('x', [(trackId: id, field: 'album', value: '')]);
+    await store.close();
+    final online = _FakeOnline();
+    store = await open(online);
+    await until(() => store.loaded && store.scanning.value == null, 'the start');
+    store.set('auto_online', true);
+    await store.lookUpMissing();
+    expect([online.songs, online.albums], [['T1'], ['LP', 'Found']]);
+    // Gaps are filled; what was already there, or is unsure, waits for a yes.
+    expect((byTitle('T1').album, byTitle('T1').year), ('Found', 0));
+    final waiting = (await store.suggestions()).where((f) => f.kind == FixKind.online);
+    expect({for (final f in waiting) f.field: f.sure}, {'year': false, 'title': true});
+    await store.lookUpMissing();
+    expect(online.songs, ['T1']);
   });
 }
