@@ -10,7 +10,8 @@ val releaseStore: String? = System.getenv("ANDROID_KEYSTORE_PATH")
 
 android {
     namespace = "io.github.nannolo45.fonoteca"
-    compileSdk = flutter.compileSdkVersion
+    // permission_handler needs 37, which is newer than Flutter's default.
+    compileSdk = maxOf(flutter.compileSdkVersion, 37)
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
