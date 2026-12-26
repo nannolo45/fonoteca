@@ -69,6 +69,7 @@ class PlayerController {
   bool _counted = false;
   Duration _resumeAt = Duration.zero;
   QueueEntry? _next;
+  String _nextAddress = '';
   int _slot = 0;
   int _slots = 0;
   int _epoch = 0;
@@ -132,6 +133,7 @@ class PlayerController {
     playing.value = play;
     _loaded = false;
     _next = null;
+    _nextAddress = '';
     return _enqueue(() async {
       if (epoch != _epoch) return;
       final slot = _slots = _slot = _slots + 1;
@@ -172,10 +174,13 @@ class PlayerController {
       await _player.remove(i);
     }
     _next = wanted;
+    _nextAddress = '';
     if (wanted == null) return;
     final epoch = _epoch;
     final media = await _media(wanted, ++_slots);
-    if (epoch == _epoch) await _player.add(media);
+    if (epoch != _epoch) return;
+    _nextAddress = media.uri;
+    await _player.add(media);
   }
 
   void _queueChanged() => _enqueue(_lineUpNext);
@@ -188,6 +193,7 @@ class PlayerController {
     // mpv moved on by itself.
     _slot = slot;
     _next = null;
+    _nextAddress = '';
     _show(extras!['entry'] as QueueEntry);
     _queueChanged();
   }
@@ -197,6 +203,7 @@ class PlayerController {
     final shown = position.value;
     if ((p - shown).inMilliseconds.abs() < 200) return;
     position.value = p;
+    if (p.inSeconds >= 1) _failures = 0;
     final t = track;
     if (t == null || _counted) return;
     final total = duration.value.inSeconds;
@@ -215,20 +222,24 @@ class PlayerController {
   }
 
   int _failures = 0;
-  DateTime _lastFailure = DateTime(2000);
+  int _failedSlot = -1;
 
   void _onEngineError(String message) {
     final t = track;
-    if (t == null || !_loaded || !message.toLowerCase().contains(RegExp('failed|error|recognize|open'))) return;
-    final now = DateTime.now();
-    if (now.difference(_lastFailure).inMilliseconds < 500) return;
-    _failures = now.difference(_lastFailure).inSeconds < 10 ? _failures + 1 : 1;
-    _lastFailure = now;
+    if (t == null || !_loaded || !message.toLowerCase().contains(RegExp('failed to (open|recognize)|cannot open'))) return;
+    // The upcoming track is opened early. If that fails it is reported when
+    // its turn comes, not while another song is playing.
+    if (_nextAddress.isNotEmpty && message.contains(_nextAddress)) return;
+    if (_failedSlot == _slot) return;
+    _failedSlot = _slot;
     onError('Could not play "${t.title}".');
-    // Skip a broken file, but do not race through a whole unplugged drive.
-    if (_failures >= 3 || _following() == null) {
+    final n = _following();
+    // Move on, but do not race through a whole unplugged drive.
+    if (++_failures >= 3 || n == null) {
       _failures = 0;
       unawaited(pause());
+    } else {
+      unawaited(_start(n, play: playing.value));
     }
   }
 
@@ -317,12 +328,13 @@ class PlayerController {
 
   void removeEntry(QueueEntry e) {
     if (identical(e, current.value)) {
-      final n = _following();
-      if (n == null || identical(n, e)) {
+      if (queue.value.length == 1) {
         clear();
         return;
       }
-      unawaited(_start(n, play: playing.value));
+      final n = _following();
+      final onward = n != null && !identical(n, e);
+      unawaited(_start(onward ? n : queue.value.firstWhere((x) => !identical(x, e)), play: onward && playing.value));
     }
     queue.value = queue.value.where((x) => !identical(x, e)).toList();
     _queueChanged();

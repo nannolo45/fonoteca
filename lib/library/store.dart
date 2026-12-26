@@ -623,6 +623,22 @@ class Store extends ChangeNotifier {
   // ------------------------------------------------------------ Resume where you left off
 
   Timer? _saveTimer;
+  Timer? _saveClock;
+  bool _closed = false;
+
+  /// Saves the queue and lets go of the engine, the servers and the database.
+  Future<void> close() async {
+    if (_closed) return;
+    savePlayer();
+    _closed = true;
+    _saveTimer?.cancel();
+    _saveClock?.cancel();
+    _stopLookup = true;
+    await player.dispose();
+    await server.close();
+    _online.close();
+    db.close();
+  }
 
   void _restorePlayer() {
     try {
@@ -653,12 +669,13 @@ class Store extends ChangeNotifier {
       l.addListener(_savePlayerSoon);
     }
     player.volume.addListener(() => set('volume', player.volume.value, notify: false));
-    Timer.periodic(const Duration(seconds: 20), (_) {
+    _saveClock = Timer.periodic(const Duration(seconds: 20), (_) {
       if (player.playing.value) savePlayer();
     });
   }
 
   void _savePlayerSoon() {
+    if (_closed) return;
     _saveTimer?.cancel();
     _saveTimer = Timer(const Duration(seconds: 1), savePlayer);
   }

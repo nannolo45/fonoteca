@@ -118,6 +118,15 @@ ThemeData buildTheme(Brightness brightness, {bool black = false}) {
         minimumSize: const Size(64, 46),
       ),
     ),
+    switchTheme: SwitchThemeData(
+      trackColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? Palette.saffron : higher),
+      thumbColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? Palette.ink : quiet),
+      trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+    ),
+    checkboxTheme: CheckboxThemeData(
+      fillColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? Palette.saffron : Colors.transparent),
+      checkColor: const WidgetStatePropertyAll(Palette.ink),
+    ),
     chipTheme: ChipThemeData(
       backgroundColor: Colors.transparent,
       selectedColor: scheme.secondaryContainer,

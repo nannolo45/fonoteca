@@ -12,7 +12,7 @@ class PlaylistsPage extends StatelessWidget {
 
   static const _icons = {
     SmartList.favourites: Icons.favorite_border_rounded,
-    SmartList.recentlyAdded: Icons.fiber_new_outlined,
+    SmartList.recentlyAdded: Icons.library_add_outlined,
     SmartList.recentlyPlayed: Icons.history_rounded,
     SmartList.mostPlayed: Icons.trending_up_rounded,
     SmartList.neverPlayed: Icons.hourglass_empty_rounded,
