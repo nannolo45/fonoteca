@@ -9,6 +9,7 @@ on the device, on a memory card or on a NAS.
 
 - Plays MP3, FLAC, AAC/M4A, ALAC, Ogg Vorbis, Opus, WAV, AIFF, WMA, APE, WavPack, DSD and more, without gaps between songs.
 - Reads music from folders and from a NAS over SMB (Windows sharing) or WebDAV. NAS songs stream, or can be saved to the device.
+- Has a ten band equalizer with 13 built-in sound profiles, and room for your own.
 - Browses by album, artist, song, genre, year, composer and folder. Songs sort in 12 ways and filter by format, decade, place, lossless, hi-res, favourites and never played.
 - Finds and repairs messy tags: garbled characters, "(Official Video)" clutter, missing titles and track numbers, and different spellings of one artist. You see every change first, and can undo it later.
 - Fills in missing covers, years, genres and titles from [MusicBrainz](https://musicbrainz.org) and the [Cover Art Archive](https://coverartarchive.org). Only names and song lengths are sent. It can be turned off.
