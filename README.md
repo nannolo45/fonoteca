@@ -1,17 +1,47 @@
-# fonoteca
+# Fonoteca
 
-A new Flutter project.
+A fast, local-first music player for Android, Windows and Linux. Your files stay where they are:
+on the device, on a memory card or on a NAS.
 
-## Getting Started
+![Library, now playing and clean-up](docs/screens.png)
 
-This project is a starting point for a Flutter application.
+## What it does
 
-A few resources to get you started if this is your first Flutter project:
+- Plays MP3, FLAC, AAC/M4A, ALAC, Ogg Vorbis, Opus, WAV, AIFF, WMA, APE, WavPack, DSD and more, without gaps between songs.
+- Reads music from folders and from a NAS over SMB (Windows sharing) or WebDAV. NAS songs stream, or can be saved to the device.
+- Browses by album, artist, song, genre, year, composer and folder. Songs sort in 12 ways and filter by format, decade, place, lossless, hi-res, favourites and never played.
+- Finds and repairs messy tags: garbled characters, "(Official Video)" clutter, missing titles and track numbers, and different spellings of one artist. You see every change first, and can undo it later.
+- Fills in missing covers, years, genres and titles from [MusicBrainz](https://musicbrainz.org) and the [Cover Art Archive](https://coverartarchive.org). Only names and song lengths are sent. It can be turned off.
+- Keeps fixes in its own library unless you turn on writing to files (MP3, FLAC, M4A, Ogg, Opus).
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+## Building
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+Needs Flutter 3.50.4.
+
+    flutter pub get
+    flutter build apk --release        # Android
+    flutter build linux --release      # needs libgtk-3-dev libmpv-dev libsecret-1-dev ninja-build
+    flutter build windows --release    # needs Visual Studio with C++, and Rust
+
+The Linux app needs `libmpv2` installed to run. Every push to `main` builds all three on GitHub Actions;
+a tag such as `v0.1.0` publishes a release.
+
+To sign Android releases, set the repository secrets `ANDROID_KEYSTORE_BASE64`,
+`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`.
+
+## Tests
+
+    flutter test
+
+Tag tests need `ffmpeg`, playback tests need `libmpv`. For the NAS tests see `test/nas/README.md`.
+
+## Where things are
+
+| Folder | Holds |
+| --- | --- |
+| `lib/tags` | Reading and rewriting tags, format by format |
+| `lib/library` | Database, scanner, sorting, and `store.dart`, which ties everything together |
+| `lib/sources` | SMB and WebDAV access, and the local stream server for the audio engine |
+| `lib/player` | Queue, gapless playback and system media controls |
+| `lib/meta` | Tag repair and online matching |
+| `lib/ui` | Screens |

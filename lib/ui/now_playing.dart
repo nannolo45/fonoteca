@@ -447,7 +447,18 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
               child: side
                   ? Row(
                       mainAxisAlignment: MainAxisAlignment.center,
-                      children: [cover, const SizedBox(width: 40), Flexible(child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [Flexible(child: SingleChildScrollView(child: controls)), const SizedBox(height: 12), const _Extras()]))],
+                      children: [
+                        cover,
+                        SizedBox(width: size.width * 0.04),
+                        SizedBox(
+                          width: (size.width * 0.44).clamp(280.0, 480.0),
+                          child: Center(
+                            child: SingleChildScrollView(
+                              child: Column(children: [controls, const SizedBox(height: 12), const FittedBox(child: _Extras())]),
+                            ),
+                          ),
+                        ),
+                      ],
                     )
                   : Column(
                       children: [

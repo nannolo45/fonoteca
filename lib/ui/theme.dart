@@ -156,7 +156,7 @@ ThemeData buildTheme(Brightness brightness, {bool black = false}) {
       trackHeight: 4,
       activeTrackColor: Palette.saffron,
       thumbColor: Palette.saffron,
-      inactiveTrackColor: higher,
+      inactiveTrackColor: quiet.withValues(alpha: 0.3),
       overlayColor: Palette.saffron.withValues(alpha: 0.18),
       thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
     ),
