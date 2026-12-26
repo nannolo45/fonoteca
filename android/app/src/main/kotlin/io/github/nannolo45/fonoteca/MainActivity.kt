@@ -9,5 +9,6 @@ class MainActivity : AudioServiceActivity() {
         // The engine outlives this activity while music plays in the background,
         // so nothing here may hold on to the activity.
         SharedFolders.attach(flutterEngine.dartExecutor.binaryMessenger, applicationContext)
+        Updates.attach(flutterEngine.dartExecutor.binaryMessenger, applicationContext)
     }
 }
