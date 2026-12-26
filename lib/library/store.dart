@@ -125,7 +125,7 @@ class Store extends ChangeNotifier {
   Future<void> start() async {
     await reload();
     _restorePlayer();
-    for (final s in sources.where((s) => s.remote)) {
+    for (final s in sources.where((s) => s.hasPassword)) {
       _passwords[s.id] = await passwords.read(s.id) ?? '';
     }
     if (sources.isNotEmpty) unawaited(scan());
@@ -218,7 +218,7 @@ class Store extends ChangeNotifier {
     ]);
     final id = db.lastInsertRowId;
     sources = readSources(db);
-    if (s.remote) {
+    if (s.hasPassword) {
       await _keepPassword(id, password);
     }
     notifyListeners();
@@ -246,7 +246,7 @@ class Store extends ChangeNotifier {
     sources = readSources(db);
     sourceErrors.value = {...sourceErrors.value}..remove(s.name);
     await server.reset(s.id);
-    if (s.remote) await passwords.delete(s.id);
+    if (s.hasPassword) await passwords.delete(s.id);
     await reload();
   }
 
@@ -431,6 +431,10 @@ class Store extends ChangeNotifier {
           final path = rows.first['path'] as String;
           if (!writableExtensions.contains(p.extension(path).replaceFirst('.', '').toLowerCase())) continue;
           final login = _loginFor(rows.first['source_id'] as int);
+          if (login?.source.kind == SourceKind.shared) {
+            errors[path] = 'Files in folders shared by another app are never changed.';
+            continue;
+          }
           updates.add(FileUpdate(path, rows.first['size'] as int, login != null && login.source.remote ? login : null, values, artDir));
         }
         errors.addAll(await updateFiles(updates));

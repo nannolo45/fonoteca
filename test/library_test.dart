@@ -66,6 +66,7 @@ void main() {
     expect(path('1A2B-3C4D%3AMusica%2FCitt%C3%A0'), '/storage/1A2B-3C4D/Musica/Città');
     expect(path('home%3AMusic'), '/storage/emulated/0/Documents/Music');
     expect(path('downloads'), null);
+    expect(pathFromTree(Uri.parse('content://some.file.manager/tree/primary%3AMusic')), null);
   });
 
   test('groups albums without album artist by folder', () {

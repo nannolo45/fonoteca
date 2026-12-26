@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../library/models.dart';
+import '../sources/shared_folder.dart';
 import '../sources/source.dart';
 import 'common.dart';
 
@@ -30,7 +31,7 @@ void showAddSource(BuildContext context) {
           ListTile(
             leading: const Icon(Icons.folder_outlined),
             title: const Text('A folder'),
-            subtitle: const Text('Including everything inside it'),
+            subtitle: Text(phone ? 'On this device, or shared by an app such as a file manager' : 'Including everything inside it'),
             onTap: () {
               Navigator.pop(sheet);
               _addFolder(context);
@@ -66,6 +67,8 @@ Future<void> _addDevice(BuildContext context) async {
 /// Turns the folder Android's picker returns into a plain path.
 String? pathFromTree(Uri uri) {
   if (uri.scheme == 'file') return uri.toFilePath();
+  // Other apps have their own meaning for the same words.
+  if (!const {'com.android.externalstorage.documents', 'com.android.providers.downloads.documents'}.contains(uri.authority)) return null;
   final i = uri.pathSegments.indexOf('tree');
   if (i < 0 || i + 1 >= uri.pathSegments.length) return null;
   final id = uri.pathSegments[i + 1];
@@ -83,20 +86,31 @@ String? pathFromTree(Uri uri) {
 }
 
 Future<void> _addFolder(BuildContext context) async {
-  if (!await _allowed(context)) return;
   final uri = await FilePicker.pickDirectory(dialogTitle: 'Choose a music folder');
-  if (uri == null) return;
+  if (uri == null || !context.mounted) return;
   final path = pathFromTree(uri);
-  if (path == null) {
-    if (context.mounted) snack(context, 'That place cannot be read as a folder. Choose one on the device or its memory card.');
-    return;
-  }
+  if (path == null) return _addShared(context, uri);
+  if (!await _allowed(context)) return;
   if (store.sources.any((s) => !s.remote && s.root == path)) {
     if (context.mounted) snack(context, 'That folder is already in your library.');
     return;
   }
   final name = path.split(RegExp(r'[/\\]')).where((e) => e.isNotEmpty).lastOrNull ?? path;
   await store.addSource(SourceInfo(id: 0, kind: SourceKind.local, name: name, root: path));
+}
+
+/// A folder with no path on this device: it belongs to another app.
+Future<void> _addShared(BuildContext context, Uri uri) async {
+  try {
+    final source = await SharedFolderStore.keep(uri);
+    if (store.sources.any((s) => s.host == source.host)) {
+      if (context.mounted) snack(context, 'That folder is already in your library.');
+      return;
+    }
+    await store.addSource(source);
+  } on SourceProblem catch (e) {
+    if (context.mounted) snack(context, e.message);
+  }
 }
 
 /// Signs in to a NAS, then lets you pick the share and folder.
@@ -261,7 +275,7 @@ class _NasPageState extends State<NasPage> {
             keyboardType: TextInputType.url,
             autocorrect: false,
             textInputAction: TextInputAction.next,
-            decoration: InputDecoration(labelText: 'Address', hintText: _kind == SourceKind.smb ? '192.168.1.20 or nas.local' : 'https://nas.local:5006/music'),
+            decoration: InputDecoration(labelText: 'Address', hintText: _kind == SourceKind.smb ? '192.168.1.20, nas.local or a VPN address' : 'https://nas.local:5006/music'),
           ),
           const SizedBox(height: 12),
           TextField(

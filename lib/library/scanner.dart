@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import '../sources/shared_folder.dart';
 import '../sources/source.dart';
 import '../tags/byte_source.dart';
 import '../tags/tag_reader.dart';
@@ -200,6 +201,8 @@ Future<_Listing> _listRemote(RemoteStore store, String root) async {
         out.unreadable.add(dir);
         return;
       }
+      // Apps that lost their connection may answer with nothing at all.
+      if (entries.isEmpty && store is SharedFolderStore) out.unreadable.add(dir);
       for (final e in entries) {
         if (e.isDirectory) {
           if (!_skipDir(e.name)) next.add(e.path);

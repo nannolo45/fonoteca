@@ -1,4 +1,4 @@
-enum SourceKind { local, smb, webdav }
+enum SourceKind { local, smb, webdav, shared }
 
 /// A place music comes from: a folder on this device or a share on a NAS.
 class SourceInfo {
@@ -21,7 +21,8 @@ class SourceInfo {
   /// otherwise.
   final String root;
 
-  /// SMB host, or the base URL of a WebDAV server.
+  /// SMB host, the base URL of a WebDAV server, or the content:// address of a
+  /// folder that another Android app shares.
   final String host;
   final String share;
   final String user;
@@ -30,6 +31,7 @@ class SourceInfo {
   final bool auto;
 
   bool get remote => kind != SourceKind.local;
+  bool get hasPassword => kind == SourceKind.smb || kind == SourceKind.webdav;
 }
 
 class Track {

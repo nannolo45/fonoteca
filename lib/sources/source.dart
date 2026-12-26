@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui';
 
 import 'package:dart_smb2/dart_smb2.dart';
 import 'package:http/http.dart' as http;
@@ -9,6 +10,7 @@ import 'package:http/io_client.dart';
 import 'package:xml/xml.dart';
 
 import '../library/models.dart';
+import 'shared_folder.dart';
 
 class RemoteEntry {
   const RemoteEntry(this.path, this.isDirectory, this.size, this.modified);
@@ -23,9 +25,20 @@ class RemoteEntry {
 
 /// Everything needed to reach a NAS, sendable to another isolate.
 class RemoteLogin {
-  const RemoteLogin(this.source, this.password);
+  RemoteLogin(this.source, this.password) : isolate = RootIsolateToken.instance;
   final SourceInfo source;
   final String password;
+
+  /// Lets a background isolate talk to Android.
+  final RootIsolateToken? isolate;
+}
+
+/// Something went wrong that is already worded for the user.
+class SourceProblem implements Exception {
+  const SourceProblem(this.message);
+  final String message;
+  @override
+  String toString() => message;
 }
 
 /// A share on the network, read by range so nothing has to be downloaded to be
@@ -34,6 +47,7 @@ abstract class RemoteStore {
   static Future<RemoteStore> open(RemoteLogin login) => switch (login.source.kind) {
     SourceKind.smb => SmbStore.connect(login),
     SourceKind.webdav => WebDavStore.connect(login),
+    SourceKind.shared => SharedFolderStore.connect(login),
     SourceKind.local => throw ArgumentError('Local sources need no connection'),
   };
 
@@ -54,12 +68,12 @@ String friendlyNetworkError(Object e) {
       Smb2ErrorType.notFound => 'That share or folder does not exist on the NAS.',
       Smb2ErrorType.diskFull => 'The NAS is out of space.',
       Smb2ErrorType.inUse => 'The file is in use by another program.',
-      _ => 'Could not reach the NAS. Check the address and that you are on the same network.',
+      _ => 'Could not reach the NAS. Check the address, and that this device is on the same network or connected through your VPN.',
     };
   }
   if (e is HttpException) return e.message;
   if (e is SocketException || e is TimeoutException || e is http.ClientException) {
-    return 'Could not reach the server. Check the address and your network.';
+    return 'Could not reach the server. Check the address, your network and, if you use one, your VPN.';
   }
   if (e is HandshakeException) return 'The server\'s security certificate is not trusted by this device.';
   return '$e';
@@ -77,7 +91,8 @@ class SmbStore implements RemoteStore {
         share: s.share,
         user: s.user.isEmpty ? null : s.user,
         password: login.password.isEmpty ? null : login.password,
-        workers: 2,
+        // Reading many small pieces is slow from afar, such as over a VPN.
+        workers: 4,
         timeout: const Duration(seconds: 20),
         connectTimeout: const Duration(seconds: 8),
       ),

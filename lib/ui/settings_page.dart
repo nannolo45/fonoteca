@@ -36,15 +36,15 @@ class SettingsPage extends StatelessWidget {
             Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 6), child: Text('Music places', style: theme.textTheme.titleLarge)),
             for (final s in store.sources)
               ListTile(
-                leading: Icon(s.remote ? Icons.dns_outlined : (s.auto ? Icons.smartphone_rounded : Icons.folder_outlined)),
+                leading: Icon(s.kind == SourceKind.shared ? Icons.folder_shared_outlined : s.remote ? Icons.dns_outlined : (s.auto ? Icons.smartphone_rounded : Icons.folder_outlined)),
                 title: Text(s.name),
                 subtitle: Text(
                   store.sourceErrors.value.containsKey(s.name)
-                      ? '${store.sourceErrors.value[s.name]}${s.remote ? ' Tap to enter the password.' : ''}'
+                      ? '${store.sourceErrors.value[s.name]}${s.hasPassword ? ' Tap to enter the password.' : ''}'
                       : '${count(counts[s.id] ?? 0, 'song')} · ${_where(s)}',
                   style: store.sourceErrors.value.containsKey(s.name) ? theme.textTheme.bodySmall!.copyWith(color: theme.colorScheme.error) : null,
                 ),
-                onTap: !s.remote
+                onTap: !s.hasPassword
                     ? null
                     : () async {
                         final password = await askText(context, title: 'Password for ${s.name}', confirm: 'Connect', hint: s.user.isEmpty ? 'Password' : 'Password of ${s.user}', secret: true);
@@ -131,6 +131,7 @@ class SettingsPage extends StatelessWidget {
     SourceKind.local => s.root,
     SourceKind.smb => '${s.host}/${s.share}${s.root.isEmpty ? '' : '/${s.root}'}',
     SourceKind.webdav => s.host,
+    SourceKind.shared => 'shared by another app',
   };
 
   static Future<void> _remove(BuildContext context, SourceInfo s) async {
