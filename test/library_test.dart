@@ -66,6 +66,8 @@ void main() {
     expect(path('1A2B-3C4D%3AMusica%2FCitt%C3%A0'), '/storage/1A2B-3C4D/Musica/Città');
     expect(path('home%3AMusic'), '/storage/emulated/0/Documents/Music');
     expect(path('downloads'), null);
+    expect(pathFromTree(Uri.parse('content://dev.litefiles.places/tree/f%3A%2Fstorage%2Femulated%2F0%2FMusic')), '/storage/emulated/0/Music');
+    expect(pathFromTree(Uri.parse('content://dev.litefiles.places/tree/n%3Aabc%3A%2FMusica')), null);
     expect(pathFromTree(Uri.parse('content://some.file.manager/tree/primary%3AMusic')), null);
   });
 

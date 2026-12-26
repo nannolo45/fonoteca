@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:dart_smb2/dart_smb2.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -68,10 +69,12 @@ Future<void> _addDevice(BuildContext context) async {
 String? pathFromTree(Uri uri) {
   if (uri.scheme == 'file') return uri.toFilePath();
   // Other apps have their own meaning for the same words.
-  if (!const {'com.android.externalstorage.documents', 'com.android.providers.downloads.documents'}.contains(uri.authority)) return null;
+  if (!const {'com.android.externalstorage.documents', 'com.android.providers.downloads.documents', 'dev.litefiles.places'}.contains(uri.authority)) return null;
   final i = uri.pathSegments.indexOf('tree');
   if (i < 0 || i + 1 >= uri.pathSegments.length) return null;
   final id = uri.pathSegments[i + 1];
+  // PFM (Plain Files Manager) shows folders of this device next to a NAS.
+  if (uri.authority == 'dev.litefiles.places') return id.startsWith('f:/') ? id.substring(2) : null;
   final colon = id.indexOf(':');
   if (colon < 0) return null;
   final volume = id.substring(0, colon);
@@ -137,7 +140,14 @@ class _NasPageState extends State<NasPage> {
   List<RemoteEntry> _folders = const [];
   int _songs = 0;
 
-  String get _address => _host.text.trim().replaceFirst(RegExp(r'^(smb:)?[/\\]+'), '').replaceAll(RegExp(r'[/\\]+$'), '');
+  /// Host, share and folders, from any way people write them:
+  /// nas/Music, \\\\nas\\Music, smb://nas/Music or a web address.
+  List<String> get _address {
+    final text = _host.text.trim();
+    final web = RegExp(r'^https?://', caseSensitive: false).hasMatch(text) ? Uri.tryParse(text) : null;
+    if (web != null) return [web.host, ...web.pathSegments.where((e) => e.isNotEmpty)];
+    return text.replaceFirst(RegExp(r'^\w+:(?=[/\\])'), '').split(RegExp(r'[/\\]')).where((e) => e.isNotEmpty).toList();
+  }
 
   @override
   void dispose() {
@@ -150,11 +160,12 @@ class _NasPageState extends State<NasPage> {
 
   SourceInfo _info() {
     final path = _path.split('/').where((e) => e.isNotEmpty);
-    final host = _kind == SourceKind.webdav ? _host.text.trim() : _address.split(RegExp(r'[/\\]')).first;
+    final address = _address;
+    final host = _kind == SourceKind.webdav ? _host.text.trim() : address.first;
     return SourceInfo(
       id: 0,
       kind: _kind,
-      name: path.isNotEmpty ? path.last : (_share.isNotEmpty ? _share : host.replaceFirst(RegExp(r'^\w+://'), '')),
+      name: path.isNotEmpty ? path.last : (_share.isNotEmpty ? _share : address.last),
       root: _path,
       host: host,
       share: _share,
@@ -180,8 +191,30 @@ class _NasPageState extends State<NasPage> {
       _error = 'Enter the address of the NAS, such as 192.168.1.20 or nas.local.';
       return;
     }
-    if (_kind == SourceKind.webdav) return _browse('');
-    final parts = _address.split(RegExp(r'[/\\]'));
+    if (_kind == SourceKind.webdav) {
+      try {
+        return await _browse('');
+      } on Object catch (e) {
+        // Most NAS boxes answer web addresses with their settings page, and
+        // keep the files under the same name in Windows sharing.
+        if (e is HttpException && e.message.contains('password')) rethrow;
+        _kind = SourceKind.smb;
+        try {
+          return await _connectSmb();
+        } on Object catch (smb) {
+          // Here the address is right, and only the sign-in is not.
+          if (smb is Smb2Exception && const {Smb2ErrorType.auth, Smb2ErrorType.accessDenied, Smb2ErrorType.notFound}.contains(smb.type)) rethrow;
+          _kind = SourceKind.webdav;
+          _error = '${friendlyNetworkError(e)} Windows sharing did not answer at this address either.';
+          return;
+        }
+      }
+    }
+    return _connectSmb();
+  });
+
+  Future<void> _connectSmb() async {
+    final parts = _address;
     if (parts.length > 1) {
       // "nas/Music/Jazz" goes straight there.
       _share = parts[1];
@@ -192,11 +225,22 @@ class _NasPageState extends State<NasPage> {
       _shares = null;
       _error = 'This NAS shows no shared folders to this user. Add the share name to the address, such as ${parts.first}/Music.';
     }
-  });
+  }
 
   Future<void> _browse(String path) async {
-    _open ??= await RemoteStore.open(RemoteLogin(_info(), _password.text));
-    final entries = await _open!.list(path);
+    final store = _open ?? await RemoteStore.open(RemoteLogin(_info(), _password.text));
+    final List<RemoteEntry> entries;
+    try {
+      entries = await store.list(path);
+    } on Object {
+      // Stay on the screen before: this one would look like an empty folder.
+      if (_open == null) {
+        store.close().ignore();
+        _share = '';
+      }
+      rethrow;
+    }
+    _open = store;
     _path = path;
     _folders = entries.where((e) => e.isDirectory && !e.name.startsWith(RegExp(r'[.@#]'))).toList()
       ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));

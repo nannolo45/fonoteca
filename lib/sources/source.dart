@@ -152,10 +152,15 @@ class SmbStore implements RemoteStore {
   Future<void> close() => _pool.disconnect();
 }
 
+/// The address belongs to something else, usually the NAS's own web page.
+class NotWebDav extends SourceProblem {
+  const NotWebDav() : super('This address leads to a web page, not to WebDAV. The NAS may offer WebDAV on another port, such as 5005 or 5006, or not at all.');
+}
+
 class WebDavStore implements RemoteStore {
   WebDavStore._(this._client, this._base, this._headers);
   final http.Client _client;
-  final Uri _base;
+  Uri _base;
   final Map<String, String> _headers;
 
   static Future<WebDavStore> connect(RemoteLogin login) async {
@@ -177,24 +182,60 @@ class WebDavStore implements RemoteStore {
     return _base.replace(path: '${_base.path}$encoded${directory && encoded.isNotEmpty ? '/' : ''}');
   }
 
+  /// Sends a request, following redirects by hand: the HTTP client follows them
+  /// only for plain downloads, and would take the password along to any host.
+  Future<http.StreamedResponse> _send(http.BaseRequest Function(Uri) build, Uri uri) async {
+    var at = uri;
+    for (var hop = 0; hop < 5; hop++) {
+      final request = build(at)
+        ..followRedirects = false
+        ..headers.addAll(_headers);
+      final response = await _client.send(request).timeout(const Duration(seconds: 30));
+      if (!const {301, 302, 303, 307, 308}.contains(response.statusCode)) {
+        // The whole server moved, say from http to https: go there directly.
+        if (hop > 0 && response.statusCode < 300 && at.path == uri.path) {
+          _base = _base.replace(scheme: at.scheme, port: at.port);
+        }
+        if (hop > 0 && response.statusCode >= 400 && response.statusCode != 401 && response.statusCode != 403) {
+          await response.stream.drain<void>();
+          throw const NotWebDav();
+        }
+        return response;
+      }
+      await response.stream.drain<void>();
+      final to = Uri.tryParse(response.headers['location'] ?? '');
+      if (to == null) throw const NotWebDav();
+      final next = at.resolveUri(to);
+      if (next.host != at.host || !next.isScheme('http') && !next.isScheme('https') || at.isScheme('https') && !next.isScheme('https')) {
+        throw const NotWebDav();
+      }
+      at = next;
+    }
+    throw const NotWebDav();
+  }
+
   Never _fail(int status) => throw HttpException(switch (status) {
     401 || 403 => 'The server refused the user name or password.',
     404 => 'That folder or file does not exist on the server.',
-    405 => 'This address does not offer WebDAV.',
+    405 => 'The server does not allow this.',
     507 => 'The server is out of space.',
     _ => 'The server answered with error $status.',
   });
 
   Future<List<RemoteEntry>> _propfind(String path, int depth, {bool directory = false}) async {
     final uri = _uri(path, directory: directory);
-    final request = http.Request('PROPFIND', uri)
-      ..headers.addAll({..._headers, 'depth': '$depth', 'content-type': 'application/xml'})
-      ..body =
-          '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop>'
-          '<d:resourcetype/><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>';
     final response = await http.Response.fromStream(
-      await _client.send(request).timeout(const Duration(seconds: 30)),
+      await _send(
+        (uri) => http.Request('PROPFIND', uri)
+          ..headers.addAll({'depth': '$depth', 'content-type': 'application/xml'})
+          ..body =
+              '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop>'
+              '<d:resourcetype/><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>',
+        uri,
+      ),
     );
+    // A plain web server answers with a page, or knows no such request.
+    if (const {200, 400, 405, 501}.contains(response.statusCode)) throw const NotWebDav();
     if (response.statusCode != 207) _fail(response.statusCode);
     final doc = XmlDocument.parse(utf8.decode(response.bodyBytes, allowMalformed: true));
     final basePath = Uri.decodeComponent(_base.path);
@@ -231,9 +272,10 @@ class WebDavStore implements RemoteStore {
 
   @override
   Future<Uint8List> read(String path, int offset, int length) async {
-    final request = http.Request('GET', _uri(path))
-      ..headers.addAll({..._headers, 'range': 'bytes=$offset-${offset + length - 1}'});
-    final response = await _client.send(request).timeout(const Duration(seconds: 30));
+    final response = await _send(
+      (uri) => http.Request('GET', uri)..headers['range'] = 'bytes=$offset-${offset + length - 1}',
+      _uri(path),
+    );
     if (response.statusCode != 206 && response.statusCode != 200) {
       await response.stream.drain<void>();
       _fail(response.statusCode);
