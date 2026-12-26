@@ -261,7 +261,8 @@ class MusicBrainz {
       propose('album', t.album, home.title, sure && only);
       if (home.artist != by) propose('album_artist', t.albumArtist, home.artist, sure && only);
       if (t.track == 0) propose('track', 0, track, sure && only);
-      if (t.year == 0) propose('year', 0, _year(home.date == '9999' ? '' : home.date) ?? 0, sure && only);
+      // Only this edition's date is known here, which for a reissue is years too
+      // late. matchAlbum fills in the original year once the album is known.
     }
     return fixes;
   }
