@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../library/store.dart';
+import '../update/update_tile.dart';
+import '../update/updater.dart';
 import 'clean_page.dart';
 import 'common.dart';
 import 'library_page.dart';
@@ -60,6 +62,16 @@ class ShellState extends State<Shell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _messages = store.messages.listen((m) {
       if (mounted) snack(context, m);
+    });
+    unawaited(_offerUpdate());
+  }
+
+  Future<void> _offerUpdate() async {
+    final update = await checkForUpdate();
+    if (update == null || !mounted) return;
+    // It is offered only once, so leave time to see it.
+    snack(context, 'Update to ${update.version} is ready', action: 'See', duration: const Duration(seconds: 12), onAction: () {
+      if (mounted) showUpdate(context);
     });
   }
 

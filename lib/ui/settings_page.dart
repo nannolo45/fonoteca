@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../library/models.dart';
+import '../update/update_tile.dart';
+import '../update/updater.dart';
 import 'add_source.dart';
 import 'common.dart';
 
@@ -114,13 +116,14 @@ class SettingsPage extends StatelessWidget {
             ),
             heading('About'),
             ListTile(
-              title: const Text('Fonoteca 0.1.0'),
+              title: const Text('Fonoteca $appVersion'),
               subtitle: Text(
                 '${count(store.library.tracks.length, 'song')}, ${count(store.library.albums.length, 'album')}, ${longTime(store.library.tracks.fold(0, (a, t) => a + t.durationMs))}',
               ),
-              onTap: () => showLicensePage(context: context, applicationName: 'Fonoteca', applicationVersion: '0.1.0'),
+              onTap: () => showLicensePage(context: context, applicationName: 'Fonoteca', applicationVersion: appVersion),
               trailing: const Text('Licences'),
             ),
+            const UpdateTile(),
           ],
         ),
       );

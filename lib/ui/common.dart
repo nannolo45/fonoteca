@@ -242,13 +242,14 @@ class EmptyState extends StatelessWidget {
   );
 }
 
-void snack(BuildContext context, String text, {String? action, VoidCallback? onAction}) {
+void snack(BuildContext context, String text, {String? action, VoidCallback? onAction, Duration duration = const Duration(seconds: 4)}) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
     ..showSnackBar(
       SnackBar(
         content: Text(text),
         persist: false,
+        duration: duration,
         action: action == null ? null : SnackBarAction(label: action, onPressed: onAction!),
       ),
     );
