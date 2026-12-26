@@ -8,6 +8,7 @@ import 'package:fonoteca/library/scanner.dart';
 import 'package:fonoteca/library/snapshot.dart';
 import 'package:fonoteca/library/text.dart';
 import 'package:fonoteca/meta/cleaner.dart';
+import 'package:fonoteca/ui/add_source.dart';
 import 'package:fonoteca/meta/musicbrainz.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -56,6 +57,15 @@ void main() {
     expect(s.byId[nas.id], local);
     expect(s.copies[local.id], [nas]);
     expect(buildSnapshot([nas], [], remote: {2}).tracks, [nas]);
+  });
+
+  test('turns the folders Android hands out into paths', () {
+    String? path(String id) => pathFromTree(Uri.parse('content://com.android.externalstorage.documents/tree/$id'));
+    expect(path('primary%3AMusic%2FJazz%20%26%20Blues'), '/storage/emulated/0/Music/Jazz & Blues');
+    expect(path('primary%3A'), '/storage/emulated/0');
+    expect(path('1A2B-3C4D%3AMusica%2FCitt%C3%A0'), '/storage/1A2B-3C4D/Musica/Città');
+    expect(path('home%3AMusic'), '/storage/emulated/0/Documents/Music');
+    expect(path('downloads'), null);
   });
 
   test('groups albums without album artist by folder', () {

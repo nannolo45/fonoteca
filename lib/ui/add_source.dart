@@ -74,7 +74,11 @@ String? pathFromTree(Uri uri) {
   final volume = id.substring(0, colon);
   if (volume == 'raw') return id.substring(colon + 1);
   final rest = id.substring(colon + 1);
-  final root = volume == 'primary' ? '/storage/emulated/0' : '/storage/$volume';
+  final root = switch (volume) {
+    'primary' => '/storage/emulated/0',
+    'home' => '/storage/emulated/0/Documents',
+    _ => '/storage/$volume',
+  };
   return rest.isEmpty ? root : '$root/$rest';
 }
 
