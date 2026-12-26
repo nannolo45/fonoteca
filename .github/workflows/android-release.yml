@@ -1,0 +1,103 @@
+# Builds, signs and publishes the Android app, which then offers the update.
+# To publish, replace the lines in android/whats-new.md and push to main, or
+# start this workflow by hand on main.
+name: Publish Android
+
+on:
+  push:
+    branches: [main]
+    paths: [android/whats-new.md]
+  workflow_dispatch:
+
+concurrency: publish-android
+
+env:
+  FLUTTER_VERSION: 3.50.4
+
+permissions:
+  contents: read
+
+# Actions are pinned to exact commits here because this workflow holds the key.
+jobs:
+  ready:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      key: ${{ steps.key.outputs.present }}
+    steps:
+      - id: key
+        env:
+          PRESENT: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+        run: |
+          echo "present=$PRESENT" >> "$GITHUB_OUTPUT"
+          [ "$PRESENT" = true ] || echo "::warning::Nothing published: add the secrets ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD first."
+
+  test:
+    needs: ready
+    if: needs.ready.outputs.key == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with: { flutter-version: "${{ env.FLUTTER_VERSION }}", cache: true }
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libmpv2
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+
+  build:
+    needs: ready
+    if: needs.ready.outputs.key == 'true'
+    runs-on: ubuntu-24.04
+    outputs:
+      number: ${{ steps.number.outputs.number }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { fetch-depth: 0 } # the version is the number of commits
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with: { distribution: temurin, java-version: "17" }
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with: { flutter-version: "${{ env.FLUTTER_VERSION }}", cache: true }
+      - id: number
+        run: echo "number=$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
+      - run: flutter pub get
+      - name: Build and sign
+        env:
+          N: ${{ steps.number.outputs.number }}
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: fonoteca
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
+          printf %s "$KEYSTORE_BASE64" | base64 -di > "$ANDROID_KEYSTORE_PATH"
+          flutter build apk --release --split-per-abi --target-platform android-arm64 \
+            --build-number "$N" --build-name "0.1.$N" --dart-define=FONOTECA_BUILD="$N"
+          mv build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "fonoteca-0.1.$N.apk"
+      - name: Check the signature
+        env:
+          # Phones only accept updates signed with this same key.
+          EXPECTED: 4f976aa3e35a29e9b94fcc58b9a25b941f208331f61e3718affe242a546acf2d
+        run: |
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" verify --print-certs fonoteca-0.1.*.apk | tee certs.txt
+          grep -q "SHA-256 digest: $EXPECTED" certs.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: apk, path: "fonoteca-0.1.*.apk", if-no-files-found: error }
+
+  publish:
+    needs: [test, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: apk }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ needs.build.outputs.number }}
+        run: |
+          gh release create "android-$N" "fonoteca-0.1.$N.apk" --target "$GITHUB_SHA" \
+            --title "Fonoteca 0.1.$N" --notes-file android/whats-new.md

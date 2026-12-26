@@ -26,10 +26,11 @@ Needs Flutter 3.50.4.
     flutter build windows --release    # needs Visual Studio with C++, and Rust
 
 The Linux app needs `libmpv2` installed to run. Every push to `main` builds all three on GitHub Actions;
-a tag such as `v0.1.0` publishes a release.
+a tag such as `v0.1.0` publishes a release for Linux and Windows.
 
-To sign Android releases, set the repository secrets `ANDROID_KEYSTORE_BASE64`,
-`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`.
+To publish an Android version, replace the lines in `android/whats-new.md` and push to `main`.
+GitHub Actions tests, signs and releases it as `android-<number of commits>`, and the app offers the update.
+This needs the repository secrets `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD`.
 
 ## Tests
 
