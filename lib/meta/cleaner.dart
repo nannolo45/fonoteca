@@ -258,7 +258,7 @@ List<Fix> findFixes(List<Track> tracks) {
     final titleBad = t.titleMissing || isPlaceholder(t.title);
     final artistBad = t.artist.isEmpty || isPlaceholder(t.artist);
     if (artistBad) {
-      final fromTitle = titleBad ? null : _splitTitle(t.title);
+      final fromTitle = titleBad ? null : splitTitle(t.title);
       final found = parts.artist ?? fromTitle?.$1;
       if (found != null && !isPlaceholder(found) && found.length > 1) {
         final name = common(names, found);
@@ -290,7 +290,8 @@ List<Fix> findFixes(List<Track> tracks) {
   return fixes;
 }
 
-(String, String)? _splitTitle(String title) {
+/// "Artist - Title" as its two halves.
+(String, String)? splitTitle(String title) {
   final m = RegExp(r'^(.{2,60}?)\s[-–—]\s(.+)$').firstMatch(title);
   return m == null ? null : (m[1]!.trim(), m[2]!.trim());
 }

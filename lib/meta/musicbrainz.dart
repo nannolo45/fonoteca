@@ -42,6 +42,10 @@ class AlbumMatch {
   static const confident = 0.86;
 }
 
+class _Refused extends http.ClientException {
+  _Refused(super.message, super.uri);
+}
+
 /// MusicBrainz for facts, the Cover Art Archive for pictures. Only names,
 /// track counts and lengths are sent, never files.
 class MusicBrainz {
@@ -61,14 +65,20 @@ class MusicBrainz {
   }
 
   Future<Map<String, Object?>> _fetch(Uri uri) async {
+    // "Busy" is an everyday answer that is usually gone a second or two later,
+    // and phone networks drop connections, so both get several chances.
     for (var attempt = 0; ; attempt++) {
-      final r = await _http.get(uri, headers: _headers).timeout(const Duration(seconds: 20));
-      if (r.statusCode == 200) return jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, Object?>;
-      if ((r.statusCode == 503 || r.statusCode == 429) && attempt < 3) {
-        await Future<void>.delayed(gap * (2 << attempt));
-        continue;
+      final last = attempt == 6;
+      try {
+        final r = await _http.get(uri, headers: _headers).timeout(const Duration(seconds: 20));
+        if (r.statusCode == 200) return jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, Object?>;
+        if (last || (r.statusCode != 503 && r.statusCode != 429)) throw _Refused('MusicBrainz answered ${r.statusCode}', uri);
+      } on _Refused {
+        rethrow;
+      } on http.ClientException {
+        if (last) rethrow;
       }
-      throw http.ClientException('MusicBrainz answered ${r.statusCode}', uri);
+      await Future<void>.delayed(gap * (attempt < 3 ? attempt + 1 : 4));
     }
   }
 
@@ -84,12 +94,12 @@ class MusicBrainz {
     final artist = repairMojibake(withoutFeat(album.artist));
     final found = await _get('release', {
       'query': 'release:${_quote(title)}${various ? '' : ' AND artist:${_quote(artist)}'}',
-      'limit': '15',
+      'limit': '50',
     });
-    final candidates = <(double, String)>[];
+    final candidates = <(double, String, String)>[];
     for (final r in _list(found['releases'])) {
       final names = similarity(title, _searchable('${r['title']}'));
-      final who = various ? 0.8 : similarity(artist, _credit(r['artist-credit']));
+      final who = various ? 0.8 : _sameArtist(artist, r['artist-credit']);
       final count = (r['track-count'] as int?) ?? 0;
       final gapInCount = (count - album.tracks.length).abs();
       // Prefer the edition with the right number of tracks. Owning part of an
@@ -97,11 +107,21 @@ class MusicBrainz {
       final fit = gapInCount == 0 ? 1.0 : (count > album.tracks.length ? 0.85 : 0.6);
       final official = r['status'] == 'Official' || r['status'] == null ? 1.0 : 0.9;
       final score = (names * 0.45 + who * 0.4 + fit * 0.15) * official;
-      if (names > 0.6 && who > 0.6) candidates.add((score, '${r['id']}'));
+      if (names > 0.6 && who > 0.6) {
+        candidates.add((score, '${r['id']}', '${(r['release-group'] as Map?)?['id'] ?? r['id']}'));
+      }
     }
     candidates.sort((a, b) => b.$1.compareTo(a.$1));
+    // Different albums can share a name (Weezer has six called "Weezer"), so
+    // look at one edition of each before a second edition of any.
+    final groups = <String>{};
+    final first = <(double, String, String)>[];
+    final rest = <(double, String, String)>[];
+    for (final c in candidates) {
+      (groups.add(c.$3) ? first : rest).add(c);
+    }
     AlbumMatch? best;
-    for (final (score, id) in candidates.take(3)) {
+    for (final (score, id, _) in [...first.take(6), ...rest.take(2)]) {
       final m = await _compare(album, id, score, artist, title);
       if (best == null || m.score > best.score) best = m;
       if (best.score > 0.95) break;
@@ -140,6 +160,90 @@ class MusicBrainz {
     );
   }
 
+  /// Looks up one song that has no album. Returns nothing unless the title, the
+  /// artist and the length all fit.
+  Future<List<Fix>> matchSong(Track t) async {
+    final name = parseFileName(t.fileName);
+    var artist = isPlaceholder(t.artist) ? '' : repairMojibake(withoutFeat(t.artist));
+    var title = t.titleMissing || isPlaceholder(t.title) ? name.title : removeClutter(repairMojibake(t.title));
+    if (artist.isEmpty) {
+      final inTitle = t.titleMissing ? null : splitTitle(title);
+      artist = withoutFeat(inTitle?.$1 ?? name.artist ?? '');
+      title = inTitle?.$2 ?? title;
+    }
+    title = withoutFeat(title);
+    // The title alone fits far too many songs.
+    if (artist.isEmpty || title.isEmpty || t.durationMs <= 0) return const [];
+    final live = _liveWord.hasMatch(title);
+    final found = await _get('recording', {
+      'query': 'recording:${_quote(title)} AND artist:${_quote(artist)} AND status:official'
+          '${live ? '' : ' AND NOT secondarytype:live'}'
+          ' AND dur:[${t.durationMs < 8000 ? 0 : t.durationMs - 8000} TO ${t.durationMs + 8000}]',
+      'limit': '50',
+    });
+
+    final songs = <(double, Map<String, Object?>)>[];
+    for (final r in _list(found['recordings'])) {
+      if (r['video'] == true || (!live && '${r['disambiguation']}'.contains(_liveWord))) continue;
+      final names = similarity(title, withoutFeat('${r['title']}'));
+      final who = _sameArtist(artist, r['artist-credit']);
+      final off = (t.durationMs - ((r['length'] as int?) ?? 0)).abs();
+      if (names < 0.75 || who < 0.75 || off > 8000) continue;
+      songs.add((names * 0.45 + who * 0.35 + (1 - off / 8000) * 0.2, r));
+    }
+    if (songs.isEmpty) return const [];
+    songs.sort((a, b) => b.$1.compareTo(a.$1));
+    final best = songs.first.$2;
+    final after = '${best['title']}';
+    final by = _credit(best['artist-credit']);
+    final near = (t.durationMs - (best['length'] as int)).abs() <= 3000;
+    final sure = near && similarity(title, withoutFeat(after)) > 0.95 && _sameArtist(artist, best['artist-credit']) > 0.95;
+
+    // The studio album it first came out on, rather than one of the many
+    // collections; a single or EP when there is no such album.
+    final homes = <({String id, String title, String artist, int rank, String date, int track})>[];
+    for (final (_, r) in songs) {
+      if (looseKey('${r['title']}') != looseKey(after) || (t.durationMs - (r['length'] as int)).abs() > 5000) continue;
+      for (final x in _list(r['releases'])) {
+        final group = x['release-group'] as Map<String, Object?>?;
+        if (group == null || x['status'] != 'Official' || ((group['secondary-types'] as List?) ?? const []).isNotEmpty) continue;
+        final credit = x['artist-credit'] ?? r['artist-credit'];
+        if (_sameArtist(artist, credit) < 0.75) continue;
+        final media = _list(x['media']);
+        final tracks = media.isEmpty ? const <Map<String, Object?>>[] : _list(media.first['track']);
+        homes.add((
+          id: '${group['id']}',
+          title: '${group['title'] ?? x['title']}',
+          artist: _credit(credit),
+          rank: switch (group['primary-type']) { 'Album' => 0, 'EP' => 1, 'Single' => 2, _ => 3 },
+          date: '${x['date'] ?? ''}'.isEmpty ? '9999' : '${x['date']}',
+          track: tracks.isEmpty ? 0 : int.tryParse('${tracks.first['number']}') ?? 0,
+        ));
+      }
+    }
+    homes.sort((a, b) => a.rank != b.rank ? a.rank - b.rank : a.date.compareTo(b.date));
+
+    final fixes = <Fix>[];
+    void propose(String field, Object before, Object value, bool safe) {
+      if (value == '' || value == 0 || before == value) return;
+      final empty = before == '' || before == 0 || isPlaceholder('$before');
+      if (!empty && !(value is String && _worthChanging('$before', value))) return;
+      fixes.add(Fix(t.id, field, before, value, FixKind.online, sure: safe && empty));
+    }
+
+    propose('title', t.titleMissing ? '' : t.title, after, sure);
+    propose('artist', t.artist, by, sure);
+    if (homes.isNotEmpty) {
+      final home = homes.first;
+      final only = home.rank == 0 && homes.where((h) => h.rank == 0).every((h) => h.id == home.id);
+      propose('album', t.album, home.title, sure && only);
+      if (home.artist != by) propose('album_artist', t.albumArtist, home.artist, sure && only);
+      if (t.track == 0) propose('track', 0, home.track, sure && only);
+      if (t.year == 0) propose('year', 0, _year(home.date == '9999' ? '' : home.date) ?? 0, sure && only);
+    }
+    return fixes;
+  }
+
   /// Front cover, 1200 px at most, or null when nobody has uploaded one.
   Future<Uint8List?> cover(AlbumMatch m) async {
     for (final (kind, id) in [('release', m.releaseId), ('release-group', m.groupId)]) {
@@ -161,6 +265,27 @@ class MusicBrainz {
 List<Map<String, Object?>> _list(Object? v) => [for (final e in (v as List?) ?? const []) e as Map<String, Object?>];
 
 String _credit(Object? v) => _list(v).map((c) => '${c['name'] ?? (c['artist'] as Map?)?['name'] ?? ''}${c['joinphrase'] ?? ''}').join();
+
+final _liveWord = RegExp(r'\blive\b', caseSensitive: false);
+
+/// How well a name fits an artist credit, whichever alphabet or alias is used.
+double _sameArtist(String name, Object? credit) {
+  var best = similarity(name, withoutFeat(_credit(credit)));
+  final people = _list(credit);
+  if (people.isEmpty) return best;
+  // Only the first person: a guest's name must not make it the guest's song.
+  final artist = people.first['artist'] as Map<String, Object?>?;
+  if (people.length == 1 || _isFeat('${people.first['joinphrase'] ?? ''}')) {
+    for (final n in [people.first['name'], artist?['name'], artist?['sort-name'], for (final a in _list(artist?['aliases'])) a['name']]) {
+      if (n == null) continue;
+      final s = similarity(name, '$n');
+      if (s > best) best = s;
+    }
+  }
+  return best;
+}
+
+bool _isFeat(String joinphrase) => RegExp(r'\b(?:feat|ft|featuring)\b', caseSensitive: false).hasMatch(joinphrase);
 
 int? _year(String date) => date.length >= 4 ? int.tryParse(date.substring(0, 4)) : null;
 String _capitalise(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);

@@ -1,0 +1,2 @@
+tags:
+  live: # talks to the real MusicBrainz, see test/meta/live_test.dart
