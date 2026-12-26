@@ -1,5 +1,6 @@
 import 'models.dart';
 import 'database.dart';
+import 'folders.dart';
 import 'text.dart';
 
 /// Reads the whole library and works out albums, artists and sort orders.
@@ -51,10 +52,11 @@ Snapshot loadSnapshot(String dbPath) {
     for (final r in db.select('SELECT playlist_id, track_id FROM playlist_items ORDER BY playlist_id, position')) {
       playlists[r['playlist_id']]!.trackIds.add(r['track_id'] as int);
     }
+    final sources = readSources(db);
     return buildSnapshot(tracks, playlists.values.toList(), remote: {
-      for (final s in readSources(db))
+      for (final s in sources)
         if (s.remote) s.id,
-    });
+    }, sources: sources);
   } finally {
     db.close();
   }
@@ -101,7 +103,7 @@ const variousArtists = 'Various artists';
   return (hidden.isEmpty ? tracks : tracks.where((t) => !hidden.contains(t.id)).toList(), copies);
 }
 
-Snapshot buildSnapshot(List<Track> all, List<Playlist> playlists, {Set<int> remote = const {}}) {
+Snapshot buildSnapshot(List<Track> all, List<Playlist> playlists, {Set<int> remote = const {}, List<SourceInfo> sources = const []}) {
   final (tracks, copies) = _withoutCopies(all, remote);
   final keys = <String, String>{};
   String key(String s) => keys[s] ??= sortKey(s);
@@ -157,20 +159,18 @@ Snapshot buildSnapshot(List<Track> all, List<Playlist> playlists, {Set<int> remo
   final genres = <String, Group>{};
   final composers = <String, Group>{};
   final years = <int, Group>{};
-  final folders = <String, Group>{};
   for (final t in tracks) {
-    for (final g in t.genre.split(RegExp(r'\s*[;/]\s*'))) {
-      if (g.isNotEmpty) genres.putIfAbsent(looseKey(g), () => Group(g)).tracks.add(t);
+    for (final g in splitGenres(t.genre)) {
+      genres.putIfAbsent(looseKey(g), () => Group(g)).tracks.add(t);
     }
     for (final c in t.composer.split(RegExp(r'\s*;\s*'))) {
       if (c.isNotEmpty) composers.putIfAbsent(looseKey(c), () => Group(c)).tracks.add(t);
     }
     if (t.year > 0) years.putIfAbsent(t.year, () => Group('${t.year}')).tracks.add(t);
-    folders.putIfAbsent('${t.sourceId}:${t.folder}', () => Group(t.folder)).tracks.add(t);
   }
   for (final a in albums) {
-    for (final g in {for (final t in a.tracks) ...t.genre.split(RegExp(r'\s*[;/]\s*'))}) {
-      if (g.isNotEmpty) genres[looseKey(g)]!.albums.add(a);
+    for (final g in {for (final t in a.tracks) ...splitGenres(t.genre)}) {
+      genres[looseKey(g)]!.albums.add(a);
     }
     if (a.year > 0) years[a.year]?.albums.add(a);
   }
@@ -197,7 +197,7 @@ Snapshot buildSnapshot(List<Track> all, List<Playlist> playlists, {Set<int> remo
     genres: finish(genres.values),
     composers: finish(composers.values),
     years: yearList,
-    folders: finish(folders.values),
+    folders: buildFolders(all, sources),
     playlists: playlists,
     byId: {
       for (final t in tracks) ...{

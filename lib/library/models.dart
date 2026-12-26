@@ -1,3 +1,5 @@
+import 'folders.dart';
+
 enum SourceKind { local, smb, webdav, shared }
 
 /// A place music comes from: a folder on this device or a share on a NAS.
@@ -135,7 +137,7 @@ class Album {
   bool get lossless => tracks.every((t) => t.lossless);
 }
 
-/// A named group of tracks: an artist, genre, composer, decade or folder.
+/// A named group of tracks: an artist, genre, composer or decade.
 class Group {
   Group(this.name);
 
@@ -183,7 +185,8 @@ class Snapshot {
   final List<Group> genres;
   final List<Group> composers;
   final List<Group> years;
-  final List<Group> folders;
+  /// One tree of folders for each music place.
+  final List<Folder> folders;
   final List<Playlist> playlists;
 
   /// Includes hidden copies, which lead to the track shown in their place.

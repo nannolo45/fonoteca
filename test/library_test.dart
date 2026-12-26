@@ -3,7 +3,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart' hide Tags;
 import 'package:fonoteca/library/database.dart';
+import 'package:fonoteca/library/folders.dart';
 import 'package:fonoteca/library/models.dart';
+import 'package:fonoteca/library/views.dart';
 import 'package:fonoteca/library/scanner.dart';
 import 'package:fonoteca/library/snapshot.dart';
 import 'package:fonoteca/library/text.dart';
@@ -14,10 +16,10 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 var _id = 0;
-Track track(String path, {String title = '', String artist = '', String album = '', String albumArtist = '', String genre = '', int n = 0, int ms = 200000, int source = 1}) => Track(
+Track track(String path, {String title = '', String artist = '', String album = '', String albumArtist = '', String genre = '', int n = 0, int ms = 200000, int source = 1, int added = 0}) => Track(
   id: ++_id, sourceId: source, path: path, title: title.isEmpty ? path.split('/').last : title, artist: artist, album: album, //
   albumArtist: albumArtist, genre: genre, composer: '', year: 0, track: n, disc: 0, compilation: false, durationMs: ms, bitrate: 0,
-  sampleRate: 44100, bitDepth: 0, codec: 'MP3', lossless: false, size: 1, added: 0, modified: 0, art: '', offline: '',
+  sampleRate: 44100, bitDepth: 0, codec: 'MP3', lossless: false, size: 1, added: added, modified: 0, art: '', offline: '',
   titleMissing: title.isEmpty, plays: 0, lastPlayed: 0, favourite: false,
 );
 
@@ -69,6 +71,67 @@ void main() {
     expect(pathFromTree(Uri.parse('content://dev.litefiles.places/tree/f%3A%2Fstorage%2Femulated%2F0%2FMusic')), '/storage/emulated/0/Music');
     expect(pathFromTree(Uri.parse('content://dev.litefiles.places/tree/n%3Aabc%3A%2FMusica')), null);
     expect(pathFromTree(Uri.parse('content://some.file.manager/tree/primary%3AMusic')), null);
+  });
+
+  test('sorts by several things in turn', () {
+    int at(int day, int hour) => DateTime(2026, 5, day, hour).millisecondsSinceEpoch ~/ 1000;
+    final s = buildSnapshot([
+      track('/1', title: 'B', artist: 'X', added: at(2, 9)),
+      track('/2', title: 'A', artist: 'Y', added: at(2, 8)),
+      track('/3', title: 'C', artist: 'X', added: at(1, 23)),
+      track('/4', title: 'A', artist: 'X', added: at(2, 23)),
+    ], []);
+    String order(List<SortLevel<TrackSort>> levels) => sortTracks(s.tracks, levels).map((t) => t.path.substring(1)).join();
+    expect(order([(TrackSort.added, true)]), '4123');
+    // One day counts as one date, or the next step would never matter.
+    expect(order([(TrackSort.added, true), (TrackSort.title, false), (TrackSort.artist, true)]), '2413');
+    expect(order([(TrackSort.added, false), (TrackSort.artist, false), (TrackSort.title, true)]), '3142');
+  });
+
+  test('combines filters', () {
+    final songs = [
+      track('/1', title: 'A', genre: 'Rock; Folk')..favourite = true,
+      track('/2', title: 'B', genre: 'Folk'),
+      track('/3', title: 'C', genre: 'Jazz')..favourite = true,
+    ];
+    String left(LibraryFilter f) => songs.where((t) => f.matches(t, (_) => false)).map((t) => t.title).join();
+    expect(left(const LibraryFilter(genres: {'folk'})), 'AB');
+    expect(left(const LibraryFilter(genres: {'folk', 'jazz'}, favourite: true)), 'AC');
+    expect(const LibraryFilter(genres: {'folk', 'jazz'}, favourite: true).active, 2);
+  });
+
+  test('compares file names the way people count', () {
+    final names = ['10 b', '2 a', 'b', 'A', '02 c', '1'];
+    expect(names..sort(compareNames), ['1', '2 a', '02 c', '10 b', 'A', 'b']);
+  });
+
+  test('shows folders as they are on disk', () {
+    const phone = SourceInfo(id: 1, kind: SourceKind.local, name: 'This device', root: '/storage/emulated/0', auto: true);
+    const nas = SourceInfo(id: 2, kind: SourceKind.smb, name: 'Musica', root: 'Musica', host: 'nas', share: 'Volume_2');
+    Track song(String path, int source, String title) => track(path, title: title, artist: 'Mina', source: source);
+    final s = buildSnapshot(
+      [
+        song('/storage/emulated/0/Music/Mina/10.mp3', 1, 'Ten'),
+        song('/storage/emulated/0/Music/Mina/9.mp3', 1, 'Nine'),
+        song('/storage/1A2B-3C4D/Songs/x.mp3', 1, 'Card'),
+        song('Musica/Mina/Live/9.mp3', 2, 'Nine'),
+        song('Musica/loose.mp3', 2, 'Loose'),
+      ],
+      [],
+      remote: {2},
+      sources: [phone, nas],
+    );
+    String draw(Folder f) => '${f.name}(${[...f.folders.map(draw), ...f.songs.map((t) => t.fileName)].join(', ')})';
+    expect(s.folders.map(draw), [
+      'This device(Memory card 1A2B-3C4D(Songs(x.mp3)), Music(Mina(9.mp3, 10.mp3)))',
+      // The same song is listed once elsewhere, but its folder still shows it.
+      'Musica(Mina(Live(9.mp3)), loose.mp3)',
+    ]);
+    expect(s.tracks, hasLength(4));
+    expect(s.folders.last.total, 2);
+    expect(s.folders.last.all.map((t) => t.fileName), ['loose.mp3', '9.mp3']);
+    expect(s.folders.first.find('Music/Mina').songs, hasLength(2));
+    expect(s.folders.first.find('Music/Gone').name, 'Music');
   });
 
   test('groups albums without album artist by folder', () {

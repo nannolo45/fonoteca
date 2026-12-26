@@ -62,7 +62,52 @@ String sortKey(String s) {
   return k;
 }
 
+/// Compares file names the way people count: "2" before "10", capitals aside.
+int compareNames(String a, String b) {
+  bool digit(int c) => c >= 48 && c <= 57;
+  int lower(int c) => c >= 65 && c <= 90 ? c + 32 : c;
+  var i = 0;
+  var j = 0;
+  while (i < a.length && j < b.length) {
+    final x = a.codeUnitAt(i);
+    final y = b.codeUnitAt(j);
+    if (digit(x) && digit(y)) {
+      while (i < a.length && a.codeUnitAt(i) == 48) {
+        i++;
+      }
+      while (j < b.length && b.codeUnitAt(j) == 48) {
+        j++;
+      }
+      final si = i;
+      final sj = j;
+      while (i < a.length && digit(a.codeUnitAt(i))) {
+        i++;
+      }
+      while (j < b.length && digit(b.codeUnitAt(j))) {
+        j++;
+      }
+      if (i - si != j - sj) return (i - si) - (j - sj);
+      for (var k = 0; k < i - si; k++) {
+        final d = a.codeUnitAt(si + k) - b.codeUnitAt(sj + k);
+        if (d != 0) return d;
+      }
+      continue;
+    }
+    final d = lower(x) - lower(y);
+    if (d != 0) return d;
+    i++;
+    j++;
+  }
+  final d = (a.length - i) - (b.length - j);
+  return d != 0 ? d : a.compareTo(b);
+}
+
 final _nonWord = RegExp(r'[^\p{L}\p{N}]+', unicode: true);
+
+final _genres = RegExp(r'\s*[;/]\s*');
+
+/// The separate genres in one tag.
+Iterable<String> splitGenres(String genre) => genre.split(_genres).where((g) => g.isNotEmpty);
 
 /// Key under which spelling variants of the same name collide.
 String looseKey(String s) {

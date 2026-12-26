@@ -6,6 +6,8 @@ import '../library/views.dart';
 import 'add_source.dart';
 import 'common.dart';
 import 'detail_page.dart';
+import 'folders_view.dart';
+import 'sort_sheet.dart';
 import 'track_list.dart';
 
 class LibraryPage extends StatefulWidget {
@@ -16,10 +18,10 @@ class LibraryPage extends StatefulWidget {
 }
 
 class _LibraryPageState extends State<LibraryPage> with SingleTickerProviderStateMixin {
-  static const _names = ['Albums', 'Artists', 'Songs', 'Genres', 'Years', 'Composers', 'Folders'];
-  late final TabController _tabs = TabController(length: _names.length, vsync: this, initialIndex: (int.tryParse(store.setting('library_tab')) ?? 0).clamp(0, _names.length - 1))
+  static const _names = ['Albums', 'Artists', 'Songs', 'Folders', 'Genres', 'Years', 'Composers'];
+  late final TabController _tabs = TabController(length: _names.length, vsync: this, initialIndex: _names.indexOf(store.setting('library_view')).clamp(0, _names.length - 1))
     ..addListener(() {
-      if (!_tabs.indexIsChanging) store.set('library_tab', _tabs.index, notify: false);
+      if (!_tabs.indexIsChanging) store.set('library_view', _names[_tabs.index], notify: false);
     });
 
   @override
@@ -54,10 +56,10 @@ class _LibraryPageState extends State<LibraryPage> with SingleTickerProviderStat
                 const _Albums(),
                 _Groups(l.artists, GroupKind.artist),
                 const _Songs(),
+                const FoldersView(),
                 _Groups(l.genres, GroupKind.genre),
                 _Groups(l.years, GroupKind.year),
                 _Groups(l.composers, GroupKind.composer),
-                _Groups(l.folders, GroupKind.folder),
               ],
             ),
           ),
@@ -117,20 +119,29 @@ class _SortBar extends StatelessWidget {
       child: Row(
         children: [
           const SizedBox(width: 8),
-          TextButton.icon(
-            onPressed: onSort,
-            style: TextButton.styleFrom(foregroundColor: theme.colorScheme.onSurface),
-            icon: Icon(descending ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded, size: 18),
-            label: Text(sort),
-          ),
-          if (onFilter != null)
-            TextButton.icon(
-              onPressed: onFilter,
-              style: TextButton.styleFrom(foregroundColor: filters > 0 ? theme.colorScheme.primary : theme.colorScheme.onSurface),
-              icon: const Icon(Icons.tune_rounded, size: 18),
-              label: Text(filters > 0 ? 'Filter ($filters)' : 'Filter'),
+          // A long order gives way first, so that the count stays readable.
+          Expanded(
+            child: Row(
+              children: [
+                Flexible(
+                  child: TextButton.icon(
+                    onPressed: onSort,
+                    style: TextButton.styleFrom(foregroundColor: theme.colorScheme.onSurface),
+                    icon: Icon(descending ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded, size: 18),
+                    label: Text(sort, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ),
+                ),
+                if (onFilter != null)
+                  TextButton.icon(
+                    onPressed: onFilter,
+                    style: TextButton.styleFrom(foregroundColor: filters > 0 ? theme.colorScheme.primary : theme.colorScheme.onSurface),
+                    icon: const Icon(Icons.tune_rounded, size: 18),
+                    label: Text(filters > 0 ? 'Filter ($filters)' : 'Filter'),
+                  ),
+              ],
             ),
-          Expanded(child: Text(count, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.end, style: theme.textTheme.bodySmall)),
+          ),
+          Text(count, style: theme.textTheme.bodySmall),
           trailing ?? const SizedBox(width: 20),
         ],
       ),
@@ -179,10 +190,16 @@ final ValueNotifier<LibraryFilter> libraryFilter = ValueNotifier(const LibraryFi
 Future<void> _pickFilter(BuildContext context) {
   final codecs = <String, int>{};
   final decades = <int, int>{};
+  final genres = <String, (String, int)>{};
   for (final t in store.library.tracks) {
     codecs.update(t.codec, (n) => n + 1, ifAbsent: () => 1);
     if (t.year > 0) decades.update(t.year ~/ 10 * 10, (n) => n + 1, ifAbsent: () => 1);
+    for (final g in splitGenres(t.genre)) {
+      genres.update(looseKey(g), (e) => (e.$1, e.$2 + 1), ifAbsent: () => (g, 1));
+    }
   }
+  // The rest are single songs with odd tags, and would fill the screen.
+  final genreList = (genres.keys.toList()..sort((a, b) => genres[b]!.$2 - genres[a]!.$2)).take(24);
   final codecList = codecs.keys.toList()..sort((a, b) => codecs[b]! - codecs[a]!);
   final decadeList = decades.keys.toList()..sort((a, b) => b - a);
   Set<E> flip<E>(Set<E> s, E e) => s.contains(e) ? ({...s}..remove(e)) : {...s, e};
@@ -227,6 +244,8 @@ Future<void> _pickFilter(BuildContext context) {
                 ]),
                 if (store.sources.length > 1)
                   chips('Place', [for (final s in store.sources) chip(s.name, f.sources.contains(s.id), () => f.copyWith(sources: flip(f.sources, s.id)))]),
+                if (genreList.isNotEmpty)
+                  chips('Genre', [for (final g in genreList) chip(genres[g]!.$1, f.genres.contains(g), () => f.copyWith(genres: flip(f.genres, g)))]),
                 chips('Format', [for (final c in codecList) chip(c, f.codecs.contains(c), () => f.copyWith(codecs: flip(f.codecs, c)))]),
                 if (decadeList.isNotEmpty)
                   chips('Decade', [for (final d in decadeList) chip('${d}s', f.decades.contains(d), () => f.copyWith(decades: flip(f.decades, d)))]),
@@ -250,8 +269,8 @@ class _Songs extends StatefulWidget {
 }
 
 class _SongsState extends State<_Songs> with AutomaticKeepAliveClientMixin {
-  TrackSort _sort = TrackSort.values.asNameMap()[store.setting('sort_tracks')] ?? TrackSort.title;
-  bool _down = store.flag('sort_tracks_down');
+  List<SortLevel<TrackSort>> _sort = loadSort('sort_tracks', TrackSort.values, const [(TrackSort.title, false)]);
+  TrackSort get _first => _sort.first.$1;
   List<Track>? _source;
   LibraryFilter? _filter;
   List<Track> _tracks = const [];
@@ -264,10 +283,10 @@ class _SongsState extends State<_Songs> with AutomaticKeepAliveClientMixin {
     if (!force && identical(_source, store.library.tracks) && identical(_filter, f) && !f.favourite) return;
     _source = store.library.tracks;
     _filter = f;
-    _tracks = sortTracks(f.active == 0 ? _source! : _source!.where((t) => f.matches(t, store.isRemote)), _sort, _down);
+    _tracks = sortTracks(f.active == 0 ? _source! : _source!.where((t) => f.matches(t, store.isRemote)), _sort);
   }
 
-  String _label(Track t) => switch (_sort) {
+  String _label(Track t) => switch (_first) {
     TrackSort.title => letter(t.search),
     TrackSort.artist => t.artist.isEmpty ? '#' : letter(fold(t.artist)),
     TrackSort.album => t.album.isEmpty ? '#' : letter(fold(t.album)),
@@ -279,7 +298,9 @@ class _SongsState extends State<_Songs> with AutomaticKeepAliveClientMixin {
     TrackSort.bitrate => '${t.bitrate}',
     TrackSort.size => fileSize(t.size),
     TrackSort.format => t.codec,
-    TrackSort.folder => folderName(t.folder),
+    TrackSort.folder => t.folder.split(RegExp(r'[/\\]')).last,
+    TrackSort.genre => t.genre.isEmpty ? 'None' : letter(fold(t.genre)),
+    TrackSort.number => '${t.track}',
   };
 
   @override
@@ -291,16 +312,14 @@ class _SongsState extends State<_Songs> with AutomaticKeepAliveClientMixin {
         _update(f);
         final bar = _SortBar(
           count: count(_tracks.length, 'song'),
-          sort: _sort.label,
-          descending: _down,
+          sort: _sort.map((l) => l.$1.label).join(', '),
+          descending: _sort.first.$2,
           filters: f.active,
           onFilter: () => _pickFilter(context),
-          onSort: () => _pickSort(context, TrackSort.values, (v) => v.label, (v) => v.startsDescending, _sort, _down, (s, d) {
-            store.set('sort_tracks', s.name, notify: false);
-            store.set('sort_tracks_down', d, notify: false);
+          onSort: () => showSortSheet(context, TrackSort.values, _sort, (s) {
+            saveSort('sort_tracks', s);
             setState(() {
               _sort = s;
-              _down = d;
               _update(f, force: true);
             });
           }),
@@ -315,7 +334,7 @@ class _SongsState extends State<_Songs> with AutomaticKeepAliveClientMixin {
           tracks: _tracks,
           header: bar,
           label: _label,
-          detail: switch (_sort) {
+          detail: switch (_first) {
             TrackSort.plays => TrackDetail.plays,
             TrackSort.bitrate || TrackSort.size || TrackSort.format => TrackDetail.quality,
             TrackSort.year => TrackDetail.year,
@@ -338,8 +357,8 @@ class _Albums extends StatefulWidget {
 
 class _AlbumsState extends State<_Albums> with AutomaticKeepAliveClientMixin {
   final _scroll = ScrollController();
-  AlbumSort _sort = AlbumSort.values.asNameMap()[store.setting('sort_albums')] ?? AlbumSort.artist;
-  bool _down = store.flag('sort_albums_down');
+  List<SortLevel<AlbumSort>> _sort = loadSort('sort_albums', AlbumSort.values, const [(AlbumSort.artist, false)]);
+  AlbumSort get _first => _sort.first.$1;
   List<Album>? _source;
   LibraryFilter? _filter;
   List<Album> _albums = const [];
@@ -357,10 +376,10 @@ class _AlbumsState extends State<_Albums> with AutomaticKeepAliveClientMixin {
     if (!force && identical(_source, store.library.albums) && identical(_filter, f) && !f.favourite) return;
     _source = store.library.albums;
     _filter = f;
-    _albums = sortAlbums(f.active == 0 ? _source! : _source!.where((a) => a.tracks.any((t) => f.matches(t, store.isRemote))), _sort, _down);
+    _albums = sortAlbums(f.active == 0 ? _source! : _source!.where((a) => a.tracks.any((t) => f.matches(t, store.isRemote))), _sort);
   }
 
-  String _label(Album a) => switch (_sort) {
+  String _label(Album a) => switch (_first) {
     AlbumSort.title => letter(a.search),
     AlbumSort.artist => a.artist.isEmpty ? '#' : letter(fold(a.artist)),
     AlbumSort.year => a.year > 0 ? '${a.year}' : 'No year',
@@ -381,19 +400,17 @@ class _AlbumsState extends State<_Albums> with AutomaticKeepAliveClientMixin {
           children: [
             _SortBar(
               count: count(_albums.length, 'album'),
-              sort: _sort.label,
-              descending: _down,
+              sort: _sort.map((l) => l.$1.label).join(', '),
+              descending: _sort.first.$2,
               filters: f.active,
               onFilter: () => _pickFilter(context),
-              onSort: () => _pickSort(context, AlbumSort.values, (v) => v.label, (v) => v.startsDescending, _sort, _down, (s, d) {
-                store.set('sort_albums', s.name, notify: false);
-                store.set('sort_albums_down', d, notify: false);
+              onSort: () => showSortSheet(context, AlbumSort.values, _sort, (s) {
+                saveSort('sort_albums', s);
                 setState(() {
                   _sort = s;
-                  _down = d;
                   _update(f, force: true);
                 });
-              }),
+          }),
             ),
             Expanded(
               child: _albums.isEmpty
@@ -420,7 +437,7 @@ class _AlbumsState extends State<_Albums> with AutomaticKeepAliveClientMixin {
   }
 }
 
-// ---------------------------------------------------------------- Artists, genres, years, composers, folders
+// ---------------------------------------------------------------- Artists, genres, years, composers
 
 class _Groups extends StatefulWidget {
   const _Groups(this.groups, this.kind);
@@ -451,7 +468,6 @@ class _GroupsState extends State<_Groups> with AutomaticKeepAliveClientMixin {
     var groups = widget.groups;
     if (_bySize) groups = List.of(groups)..sort((a, b) => a.tracks.length - b.tracks.length);
     if (_down) groups = groups.reversed.toList();
-    final folder = widget.kind == GroupKind.folder;
     if (groups.isEmpty) {
       return EmptyState(title: 'Nothing here yet', message: 'Your songs have no ${widget.kind == GroupKind.year ? 'year' : widget.kind.name} in their tags. Clean up can fill in many of them.');
     }
@@ -460,7 +476,6 @@ class _GroupsState extends State<_Groups> with AutomaticKeepAliveClientMixin {
       GroupKind.genre => 'genre',
       GroupKind.composer => 'composer',
       GroupKind.year => 'year',
-      GroupKind.folder => 'folder',
     };
     return Column(
       children: [
@@ -481,7 +496,7 @@ class _GroupsState extends State<_Groups> with AutomaticKeepAliveClientMixin {
           child: FastScroll(
             controller: _scroll,
             count: groups.length,
-            label: (i) => _bySize ? '${groups[i].tracks.length}' : (widget.kind == GroupKind.year ? groups[i].name : letter(folder ? fold(folderName(groups[i].name)) : groups[i].search)),
+            label: (i) => _bySize ? '${groups[i].tracks.length}' : (widget.kind == GroupKind.year ? groups[i].name : letter(groups[i].search)),
             child: ListView.builder(
               controller: _scroll,
               itemExtent: 66,
@@ -497,13 +512,12 @@ class _GroupsState extends State<_Groups> with AutomaticKeepAliveClientMixin {
                     radius: widget.kind == GroupKind.artist ? 25 : 6,
                     icon: switch (widget.kind) {
                       GroupKind.artist || GroupKind.composer => Icons.person_rounded,
-                      GroupKind.folder => Icons.folder_rounded,
                       _ => Icons.album_rounded,
                     },
                   ),
-                  title: Text(folder ? folderName(g.name) : g.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  title: Text(g.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                   subtitle: Text(
-                    folder ? g.name : [if (g.albums.isNotEmpty) count(g.albums.length, 'album'), count(g.tracks.length, 'song')].join(' · '),
+                    [if (g.albums.isNotEmpty) count(g.albums.length, 'album'), count(g.tracks.length, 'song')].join(' · '),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),

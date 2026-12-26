@@ -8,7 +8,7 @@ import 'common.dart';
 import 'edit_tags.dart';
 import 'track_list.dart';
 
-enum GroupKind { artist, genre, composer, year, folder }
+enum GroupKind { artist, genre, composer, year }
 
 Group? findArtist(String name) {
   final key = looseKey(splitArtists(name).first);
@@ -176,11 +176,10 @@ class GroupPage extends StatelessWidget {
       GroupKind.genre => l.genres,
       GroupKind.composer => l.composers,
       GroupKind.year => l.years,
-      GroupKind.folder => l.folders,
     };
     final key = looseKey(group.name);
     for (final g in all) {
-      if (kind == GroupKind.folder ? g.name == group.name : looseKey(g.name) == key) return g;
+      if (looseKey(g.name) == key) return g;
     }
     return group;
   }
@@ -191,9 +190,9 @@ class GroupPage extends StatelessWidget {
     builder: (context, _) {
       final g = _live;
       final theme = Theme.of(context);
-      final tracks = kind == GroupKind.folder ? sortTracks(g.tracks, TrackSort.folder, false) : sortTracks(g.tracks, TrackSort.album, false);
+      final tracks = sortTracks(g.tracks, const [(TrackSort.album, false)]);
       final top = kind == GroupKind.artist ? (g.tracks.where((t) => t.plays > 0).toList()..sort((a, b) => b.plays - a.plays)).take(5).toList() : const <Track>[];
-      final name = kind == GroupKind.folder ? folderName(g.name) : g.name;
+      final name = g.name;
       Widget heading(String s) => SliverToBoxAdapter(
         child: Padding(padding: const EdgeInsets.fromLTRB(20, 22, 16, 10), child: Text(s, style: theme.textTheme.titleLarge)),
       );
@@ -258,11 +257,6 @@ class GroupPage extends StatelessWidget {
       );
     },
   );
-}
-
-String folderName(String path) {
-  final parts = path.split(RegExp(r'[/\\]')).where((e) => e.isNotEmpty).toList();
-  return parts.isEmpty ? 'Top folder' : parts.last;
 }
 
 class AlbumCard extends StatelessWidget {

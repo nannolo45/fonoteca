@@ -4,6 +4,7 @@ import '../library/models.dart';
 import 'common.dart';
 import 'detail_page.dart';
 import 'edit_tags.dart';
+import 'folders_view.dart';
 
 /// Everything that can be done with one or more songs.
 Future<void> showTrackActions(BuildContext context, List<Track> tracks, {String? title, VoidCallback? done}) {
@@ -71,6 +72,11 @@ Future<void> showTrackActions(BuildContext context, List<Track> tracks, {String?
                 item(Icons.person_outline_rounded, 'Go to artist', () {
                   finish(null);
                   openGroup(navigator, artists, GroupKind.artist);
+                }),
+              if (single)
+                item(Icons.folder_outlined, 'Go to folder', () {
+                  finish(null);
+                  openFolderOf(navigator, first);
                 }),
               if (remote.any((t) => t.offline.isEmpty))
                 item(Icons.download_rounded, 'Save from the NAS to this device', () {
