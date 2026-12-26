@@ -58,6 +58,17 @@ Database openDatabase(String path) {
       COMMIT;
     ''');
   }
+  if (db.userVersion < 2) {
+    // Lyrics belong to a song, not to a file, so copies share them and they
+    // survive a rescan. See lib/lyrics/lyrics_book.dart.
+    db.execute('''
+      BEGIN;
+      CREATE TABLE IF NOT EXISTS lyrics(
+        key TEXT PRIMARY KEY, at INTEGER NOT NULL, origin TEXT NOT NULL, text TEXT NOT NULL) WITHOUT ROWID;
+      PRAGMA user_version = 2;
+      COMMIT;
+    ''');
+  }
   return db;
 }
 

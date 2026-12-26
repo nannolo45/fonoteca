@@ -8,6 +8,7 @@ import '../player/player.dart';
 import 'actions.dart';
 import 'common.dart';
 import 'detail_page.dart';
+import 'lyrics_view.dart';
 import 'theme.dart';
 
 void openNowPlaying(BuildContext context) {
@@ -176,6 +177,14 @@ class PlayerBar extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
                     FavouriteButton(t),
+                    IconButton(
+                      tooltip: 'Lyrics',
+                      onPressed: () {
+                        store.set('show_lyrics', true);
+                        openNowPlaying(context);
+                      },
+                      icon: const Icon(Icons.lyrics_outlined),
+                    ),
                     IconButton(tooltip: 'Queue', onPressed: () => showQueue(context), icon: const Icon(Icons.queue_music_rounded)),
                     if (roomy) const SizedBox(width: 160, child: VolumeSlider()),
                   ],
@@ -350,7 +359,9 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
   }
 
   @override
-  Widget build(BuildContext context) => PlayingBuilder(
+  Widget build(BuildContext context) => ListenableBuilder(listenable: store, builder: (context, _) => _page(store.flag('show_lyrics')));
+
+  Widget _page(bool words) => PlayingBuilder(
     builder: (context, t, _) {
       if (t == null) {
         return Scaffold(appBar: AppBar(), body: const EmptyState(title: 'Nothing is playing', message: 'Pick a song or an album to start.'));
@@ -448,13 +459,13 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                   ? Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        cover,
+                        if (words) SizedBox(width: size.width * 0.44, child: LyricsView(t)) else cover,
                         SizedBox(width: size.width * 0.04),
                         SizedBox(
                           width: (size.width * 0.44).clamp(280.0, 480.0),
                           child: Center(
                             child: SingleChildScrollView(
-                              child: Column(children: [controls, const SizedBox(height: 12), const FittedBox(child: _Extras())]),
+                              child: Column(children: [controls, const SizedBox(height: 12), const FittedBox(fit: BoxFit.scaleDown, child: _Extras())]),
                             ),
                           ),
                         ),
@@ -462,12 +473,17 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                     )
                   : Column(
                       children: [
-                        const Spacer(),
-                        cover,
-                        const Spacer(),
+                        if (words) ...[
+                          Expanded(child: LyricsView(t)),
+                          const SizedBox(height: 12),
+                        ] else ...[
+                          const Spacer(),
+                          cover,
+                          const Spacer(),
+                        ],
                         Padding(padding: const EdgeInsets.symmetric(horizontal: 14), child: controls),
-                        const Spacer(),
-                        const _Extras(),
+                        if (words) const SizedBox(height: 6) else const Spacer(),
+                        const FittedBox(fit: BoxFit.scaleDown, child: _Extras()),
                         const SizedBox(height: 8),
                       ],
                     ),
@@ -486,6 +502,21 @@ class _Extras extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     mainAxisAlignment: MainAxisAlignment.center,
     children: [
+      ListenableBuilder(
+        listenable: store,
+        builder: (context, _) {
+          final on = store.flag('show_lyrics');
+          return Semantics(
+            toggled: on,
+            child: TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: on ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.onSurface),
+              onPressed: () => store.set('show_lyrics', !on),
+              icon: Icon(on ? Icons.lyrics_rounded : Icons.lyrics_outlined),
+              label: const Text('Lyrics'),
+            ),
+          );
+        },
+      ),
       TextButton.icon(
         style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onSurface),
         onPressed: () => showQueue(context),

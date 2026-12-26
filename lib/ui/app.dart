@@ -224,9 +224,12 @@ class ActivityLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([store.scanning, store.writing, store.downloading, store.lookingUp]),
+    listenable: Listenable.merge([store.scanning, store.writing, store.downloading, store.lookingUp, store.lyrics.gathering]),
     builder: (context, _) {
-      final Activity? a = store.writing.value ?? store.downloading.value ?? store.scanning.value ?? store.lookingUp.value;
+      final Activity? a = store.writing.value ?? store.downloading.value ?? store.scanning.value ?? store.lookingUp.value ?? switch (store.lyrics.gathering.value) {
+        (:final done, :final total) => Activity('Getting lyrics', done, total),
+        null => null,
+      };
       if (a == null) return const SizedBox.shrink();
       final theme = Theme.of(context);
       return Semantics(

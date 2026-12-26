@@ -19,9 +19,9 @@ String ascii4(Uint8List b, int o) => String.fromCharCodes(b, o, o + 4);
 
 /// Reads tags and stream facts. Never throws on a damaged file: whatever could
 /// be read before the damage is returned.
-Future<Tags> readTags(ByteSource raw, String fileName, {int window = 64 * 1024}) async {
+Future<Tags> readTags(ByteSource raw, String fileName, {int window = 64 * 1024, bool lyrics = false}) async {
   final src = raw is BufferedSource ? raw : BufferedSource(raw, window: window);
-  final tags = Tags();
+  final tags = Tags(wantLyrics: lyrics);
   try {
     await _dispatch(src, tags, fileName);
   } on Object {
@@ -38,7 +38,7 @@ Future<void> _dispatch(BufferedSource src, Tags tags, String fileName) async {
   var head = await src.read(0, 16);
   if (head.length < 12) return;
   if (head[0] == 0x49 && head[1] == 0x44 && head[2] == 0x33) {
-    final id3 = await readId3v2(src, 0);
+    final id3 = await readId3v2(src, 0, lyrics: tags.wantLyrics);
     if (id3 != null) {
       tags.fillFrom(id3.tags);
       start = id3.end;
@@ -64,12 +64,12 @@ Future<void> _dispatch(BufferedSource src, Tags tags, String fileName) async {
   }
   if (const {'mp3', 'mp2', 'mpga'}.contains(ext) || (head[0] == 0xff && head[1] & 0xe0 == 0xe0)) {
     await _readMpeg(src, start, tags);
-    tags.fillFrom(await _readApe(src));
+    tags.fillFrom(await _readApe(src, lyrics: tags.wantLyrics));
     tags.fillFrom(await _readId3v1(src));
     return;
   }
   tags.codec = ext.toUpperCase();
-  tags.fillFrom(await _readApe(src));
+  tags.fillFrom(await _readApe(src, lyrics: tags.wantLyrics));
 }
 
 // ---------------------------------------------------------------- ID3v2
@@ -100,7 +100,7 @@ Uint8List undoUnsync(Uint8List b) {
   return Uint8List.sublistView(out, 0, n);
 }
 
-Future<Id3Tag?> readId3v2(ByteSource src, int start) async {
+Future<Id3Tag?> readId3v2(ByteSource src, int start, {bool lyrics = false}) async {
   final h = await src.read(start, 10);
   if (h.length < 10 || h[0] != 0x49 || h[1] != 0x44 || h[2] != 0x33) return null;
   final version = h[3];
@@ -108,7 +108,7 @@ Future<Id3Tag?> readId3v2(ByteSource src, int start) async {
   final size = syncsafe(h, 6);
   var end = start + 10 + size;
   if (version == 4 && flags & 0x10 != 0) end += 10;
-  final tags = Tags();
+  final tags = Tags(wantLyrics: lyrics);
   final result = Id3Tag(version, end, tags);
   if (version < 2 || version > 4) return result;
   final unsync = flags & 0x80 != 0;
@@ -157,6 +157,13 @@ Future<Id3Tag?> readId3v2(ByteSource src, int start) async {
         var data = await body.read(pos + skip, len - skip);
         if (frameUnsync) data = undoUnsync(data);
         _id3Text(id, data, tags);
+      } else if (lyrics && len < 1 << 20 && const {'USLT', 'ULT', 'SYLT', 'SLT'}.contains(id)) {
+        var data = await body.read(pos + skip, len - skip);
+        if (frameUnsync) data = undoUnsync(data);
+        final timed = id.startsWith('S');
+        final text = timed ? _id3TimedLyrics(data) : _id3Lyrics(data);
+        // Timed lyrics are worth more than plain ones, whatever comes first.
+        if (text != null && (timed || tags.lyrics == null)) tags.lyrics = text;
       }
     }
     pos += len;
@@ -247,6 +254,64 @@ List<String> decodeId3Text(Uint8List data) {
     s = decodeLatin1OrUtf8(b);
   }
   return s.split('\u0000').map((e) => e.replaceAll('\ufeff', '').trim()).where((e) => e.isNotEmpty).toList();
+}
+
+/// End of the zero-terminated string at [from], and where the next one starts.
+(int, int) _id3StringEnd(Uint8List b, int from, bool wide) {
+  var i = from;
+  if (wide) {
+    while (i + 1 < b.length && (b[i] != 0 || b[i + 1] != 0)) {
+      i += 2;
+    }
+    return i + 1 < b.length ? (i, i + 2) : (b.length, b.length);
+  }
+  while (i < b.length && b[i] != 0) {
+    i++;
+  }
+  return (i, i < b.length ? i + 1 : i);
+}
+
+String _id3String(int encoding, Uint8List b, int from, int to) {
+  final s = Uint8List.sublistView(b, from, to);
+  return switch (encoding) {
+    1 || 2 => decodeUtf16(s, bigEndian: encoding == 2),
+    3 => utf8.decode(s, allowMalformed: true),
+    _ => decodeLatin1OrUtf8(s),
+  }.replaceAll('\ufeff', '');
+}
+
+/// Encoding, language, description, then the text.
+String? _id3Lyrics(Uint8List b) {
+  if (b.length < 5) return null;
+  final (_, start) = _id3StringEnd(b, 4, b[0] == 1 || b[0] == 2);
+  final text = _id3String(b[0], b, start, b.length).replaceAll('\u0000', '').trim();
+  return text.isEmpty ? null : text;
+}
+
+/// Pieces of text with a time each, turned into LRC. A piece may be a single
+/// syllable; a line break in front marks a new line.
+String? _id3TimedLyrics(Uint8List b) {
+  // Format 2 counts milliseconds, the other one MPEG frames; type 1 is lyrics.
+  if (b.length < 8 || b[4] != 2 || b[5] > 2) return null;
+  final wide = b[0] == 1 || b[0] == 2;
+  var (_, at) = _id3StringEnd(b, 6, wide);
+  final pieces = <(int, String)>[];
+  while (at < b.length) {
+    final (end, next) = _id3StringEnd(b, at, wide);
+    if (next + 4 > b.length) break;
+    pieces.add((be32(b, next), _id3String(b[0], b, at, end)));
+    at = next + 4;
+  }
+  final syllables = pieces.skip(1).any((p) => p.$2.startsWith(RegExp(r'[\r\n]')));
+  final out = StringBuffer();
+  for (final (i, (ms, text)) in pieces.indexed) {
+    if (!syllables || i == 0 || text.startsWith(RegExp(r'[\r\n]'))) {
+      if (i > 0) out.write('\n');
+      out.write('[${'${ms ~/ 60000}'.padLeft(2, '0')}:${(ms % 60000 / 1000).toStringAsFixed(2).padLeft(5, '0')}]');
+    }
+    out.write(text.replaceAll(RegExp(r'[\r\n]+'), ''));
+  }
+  return out.isEmpty ? null : '$out';
 }
 
 String decodeUtf16(Uint8List b, {bool bigEndian = false}) {
@@ -459,6 +524,12 @@ void parseVorbisComments(Uint8List b, int o, Tags t) {
     if (v.isNotEmpty) multi.putIfAbsent(key, () => []).add(v);
   }
   String? get(String k) => multi[k]?.toSet().join('; ');
+  if (t.wantLyrics) {
+    // Some programs keep a timed and a plain version side by side.
+    for (final k in const ['SYNCEDLYRICS', 'LYRICS', 'UNSYNCEDLYRICS', 'UNSYNCED LYRICS']) {
+      t.lyrics ??= multi[k]?.first;
+    }
+  }
   t.title ??= get('TITLE');
   t.artist ??= get('ARTIST');
   t.album ??= get('ALBUM');
@@ -495,7 +566,7 @@ void _streamInfo(Uint8List b, int o, Tags t) {
 Future<void> _readFlac(ByteSource src, int start, Tags id3) async {
   // Vorbis comments are the native tag of a FLAC file, a stray ID3 tag only
   // fills the gaps.
-  final t = Tags();
+  final t = Tags(wantLyrics: id3.wantLyrics);
   var pos = start + 4;
   while (true) {
     final h = await src.read(pos, 4);
@@ -541,6 +612,7 @@ void _replaceText(Tags target, Tags first, Tags second) {
     ..disc = merged.disc
     ..discTotal = merged.discTotal
     ..art = merged.art
+    ..lyrics = merged.lyrics
     ..compilation = first.compilation || second.compilation;
 }
 
@@ -730,6 +802,8 @@ Future<void> _readIlst(ByteSource src, Mp4Atom ilst, Tags t) async {
         t.composer ??= some();
       case '\u00a9day':
         t.year ??= parseYear(text());
+      case '\u00a9lyr' when t.wantLyrics:
+        t.lyrics ??= some();
       case 'trkn':
         if (be16(b, 2) > 0) t.track ??= be16(b, 2);
         if (b.length >= 6 && be16(b, 4) > 0) t.trackTotal ??= be16(b, 4);
@@ -767,7 +841,7 @@ Future<void> _readWav(ByteSource src, Tags t) async {
         t.bitrate = byteRate * 8 ~/ 1000;
       }
     } else if (id.toLowerCase() == 'id3 ') {
-      final id3 = await readId3v2(src, body);
+      final id3 = await readId3v2(src, body, lyrics: t.wantLyrics);
       if (id3 != null) t.fillFrom(id3.tags);
     } else if (id == 'LIST' && len < 1 << 20) {
       final b = await src.read(body, len);
@@ -825,7 +899,7 @@ Future<void> _readAiff(ByteSource src, Tags t) async {
       t.sampleRate = exp >= 0 && exp < 32 ? be32(b, 10) >> (31 - exp) : 0;
       if (t.sampleRate > 0) t.durationMs = frames * 1000 ~/ t.sampleRate;
     } else if (id == 'ID3 ') {
-      final id3 = await readId3v2(src, body);
+      final id3 = await readId3v2(src, body, lyrics: t.wantLyrics);
       if (id3 != null) t.fillFrom(id3.tags);
     } else if ((id == 'NAME' || id == 'AUTH') && len < 4096) {
       final v = decodeLatin1OrUtf8(await src.read(body, len)).replaceAll('\u0000', '').trim();
@@ -838,8 +912,8 @@ Future<void> _readAiff(ByteSource src, Tags t) async {
 
 // ---------------------------------------------------------------- APEv2 family
 
-Future<Tags> _readApe(ByteSource src) async {
-  final t = Tags();
+Future<Tags> _readApe(ByteSource src, {bool lyrics = false}) async {
+  final t = Tags(wantLyrics: lyrics);
   for (final back in const [32, 160]) {
     if (src.length < back) continue;
     final f = await src.read(src.length - back, 32);
@@ -871,6 +945,8 @@ Future<Tags> _readApe(ByteSource src) async {
       final v = utf8.decode(await src.read(body, len), allowMalformed: true).split('\u0000').join('; ').trim();
       if (v.isEmpty) continue;
       switch (key) {
+        case 'lyrics' || 'unsyncedlyrics' || 'unsynced lyrics' when lyrics:
+          t.lyrics ??= v;
         case 'title':
           t.title = v;
         case 'artist':
@@ -915,7 +991,7 @@ Future<void> _readMonkey(ByteSource src, int start, Tags t) async {
       t.durationMs = ((total - 1) * blocks + last) * 1000 ~/ t.sampleRate;
     }
   }
-  t.fillFrom(await _readApe(src));
+  t.fillFrom(await _readApe(src, lyrics: t.wantLyrics));
 }
 
 Future<void> _readWavPack(ByteSource src, int start, Tags t) async {
@@ -931,7 +1007,7 @@ Future<void> _readWavPack(ByteSource src, int start, Tags t) async {
     t.sampleRate = rates[ri];
     if (samples != 0xffffffff) t.durationMs = samples * 1000 ~/ t.sampleRate;
   }
-  t.fillFrom(await _readApe(src));
+  t.fillFrom(await _readApe(src, lyrics: t.wantLyrics));
 }
 
 Future<void> _readDsf(ByteSource src, Tags t) async {
@@ -943,7 +1019,7 @@ Future<void> _readDsf(ByteSource src, Tags t) async {
   t.bitDepth = 1;
   if (t.sampleRate > 0) t.durationMs = le64(b, 64) * 1000 ~/ t.sampleRate;
   if (metaAt > 0) {
-    final id3 = await readId3v2(src, metaAt);
+    final id3 = await readId3v2(src, metaAt, lyrics: t.wantLyrics);
     if (id3 != null) t.fillFrom(id3.tags);
   }
 }
@@ -1003,6 +1079,8 @@ Future<void> _readAsf(ByteSource src, Tags t) async {
         }
         if (text == null) continue;
         switch (name) {
+          case 'WM/Lyrics' when t.wantLyrics:
+            t.lyrics = text;
           case 'WM/AlbumTitle':
             t.album = text;
           case 'WM/AlbumArtist':

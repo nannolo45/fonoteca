@@ -16,6 +16,14 @@ class ArtRef {
 }
 
 class Tags {
+  Tags({this.wantLyrics = false});
+
+  /// Lyrics are long and only needed for the song on screen, so scans skip them.
+  final bool wantLyrics;
+
+  /// Plain text or LRC, exactly as stored.
+  String? lyrics;
+
   String? title;
   String? artist;
   String? album;
@@ -55,6 +63,7 @@ class Tags {
     disc ??= other.disc;
     discTotal ??= other.discTotal;
     art ??= other.art;
+    lyrics ??= other.lyrics;
   }
 }
 

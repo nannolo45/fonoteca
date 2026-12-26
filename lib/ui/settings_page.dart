@@ -11,7 +11,7 @@ class SettingsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([store, store.sourceErrors, store.scanning]),
+    listenable: Listenable.merge([store, store.sourceErrors, store.scanning, store.lyrics.gathering]),
     builder: (context, _) {
       final theme = Theme.of(context);
       final counts = <int, int>{};
@@ -103,6 +103,20 @@ class SettingsPage extends StatelessWidget {
                   if (go == true) store.writeAllToFiles();
                 }
               },
+            ),
+            heading('Lyrics'),
+            SwitchListTile(
+              title: const Text('Fetch lyrics automatically'),
+              subtitle: const Text('For the songs you play, when the files have none. Only artist, title, album and length are sent to lrclib.net.'),
+              value: store.autoLyrics,
+              onChanged: (v) => store.set('auto_lyrics', v),
+            ),
+            ListTile(
+              title: const Text('Get lyrics for all songs'),
+              subtitle: const Text('To have them without a connection too'),
+              trailing: store.lyrics.gathering.value == null
+                  ? OutlinedButton(onPressed: store.library.tracks.isEmpty ? null : store.gatherLyrics, child: const Text('Start'))
+                  : OutlinedButton(onPressed: store.lyrics.stopGathering, child: const Text('Stop')),
             ),
             heading('Playback'),
             choice('Even out loudness', 'replaygain', const {'no': 'Off', 'track': 'Per song', 'album': 'Per album'}, store.replayGain, store.setReplayGain),

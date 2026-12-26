@@ -8,6 +8,8 @@ import 'package:path/path.dart' as p;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:sqlite3/sqlite3.dart' show Database;
 
+import '../lyrics/lrclib.dart';
+import '../lyrics/lyrics_book.dart';
 import '../meta/cleaner.dart';
 import '../meta/musicbrainz.dart';
 import '../player/player.dart';
@@ -44,7 +46,7 @@ Future<List<Fix>> _fixes(String path) => Isolate.run(() => findFixes(loadSnapsho
 
 /// The library, its settings and its background jobs.
 class Store extends ChangeNotifier {
-  Store(this.dataDir, {this.passwords = const PasswordStore(), MusicBrainz? online}) : _online = online ?? MusicBrainz() {
+  Store(this.dataDir, {this.passwords = const PasswordStore(), MusicBrainz? online, LrcLib? lyricsOnline}) : _online = online ?? MusicBrainz() {
     Directory(artDir).createSync(recursive: true);
     db = openDatabase(dbPath);
     for (final r in db.select('SELECT key, value FROM settings')) {
@@ -52,6 +54,7 @@ class Store extends ChangeNotifier {
     }
     sources = readSources(db);
     server = StreamServer(_loginFor);
+    lyrics = LyricsBook(db, isRemote: isRemote, storeFor: server.storeFor, auto: () => autoLyrics, online: lyricsOnline);
     player = PlayerController(
       urlFor: _addressOf,
       onPlayed: _played,
@@ -66,6 +69,7 @@ class Store extends ChangeNotifier {
   late final Database db;
   late final StreamServer server;
   late final PlayerController player;
+  late final LyricsBook lyrics;
   final Map<String, String> _settings = {};
   final Map<int, String> _passwords = {};
 
@@ -101,6 +105,7 @@ class Store extends ChangeNotifier {
   }
 
   bool get autoOnline => flag('auto_online', fallback: true);
+  bool get autoLyrics => flag('auto_lyrics', fallback: autoOnline);
   bool get writeFiles => flag('write_files');
   String get replayGain => setting('replaygain', 'no');
 
@@ -340,6 +345,31 @@ class Store extends ChangeNotifier {
   void addToPlaylist(int id, Iterable<Track> tracks) {
     final list = library.playlists.firstWhere((l) => l.id == id);
     setPlaylistTracks(id, [...list.trackIds, ...tracks.map((t) => t.id)]);
+  }
+
+  // ------------------------------------------------------------ Lyrics
+
+  Timer? _lyricsTimer;
+
+  /// Gets the lyrics of the current song and the next one, so that they are
+  /// there when wanted. Waits a moment, as songs may just be skipped through.
+  void _lyricsSoon() {
+    _lyricsTimer?.cancel();
+    _lyricsTimer = Timer(const Duration(seconds: 2), () async {
+      final now = player.current.value;
+      if (now == null || !player.playing.value) return;
+      await lyrics.find(now.track);
+      if (_closed || !identical(player.current.value, now)) return;
+      final next = player.index + 1;
+      if (next < player.queue.value.length) await lyrics.find(player.queue.value[next].track);
+    });
+  }
+
+  Future<void> gatherLyrics() async {
+    final (:found, :failed) = await lyrics.gather(library.tracks);
+    if (_closed) return;
+    final songs = '$found of ${library.tracks.length} songs have lyrics';
+    say(failed ? 'The lyrics service cannot be reached. $songs so far.' : '$songs.');
   }
 
   // ------------------------------------------------------------ Editing
@@ -655,6 +685,7 @@ class Store extends ChangeNotifier {
         db.execute('UPDATE tracks SET offline = ? WHERE id = ?', [file.path, t.id]);
         _downloads.removeAt(0);
         done++;
+        unawaited(lyrics.find(t));
       }
     } on Object catch (e) {
       _downloads.clear();
@@ -686,10 +717,12 @@ class Store extends ChangeNotifier {
     _closed = true;
     _saveTimer?.cancel();
     _saveClock?.cancel();
+    _lyricsTimer?.cancel();
     _stopLookup = true;
     await player.dispose();
     await server.close();
     _online.close();
+    lyrics.close();
     db.close();
   }
 
@@ -720,6 +753,9 @@ class Store extends ChangeNotifier {
     }
     for (final l in <Listenable>[player.current, player.playing, player.queue, player.shuffle, player.repeat]) {
       l.addListener(_savePlayerSoon);
+    }
+    for (final l in <Listenable>[player.current, player.playing]) {
+      l.addListener(_lyricsSoon);
     }
     player.volume.addListener(() => set('volume', player.volume.value, notify: false));
     _saveClock = Timer.periodic(const Duration(seconds: 20), (_) {
