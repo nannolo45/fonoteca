@@ -51,7 +51,10 @@ Snapshot loadSnapshot(String dbPath) {
     for (final r in db.select('SELECT playlist_id, track_id FROM playlist_items ORDER BY playlist_id, position')) {
       playlists[r['playlist_id']]!.trackIds.add(r['track_id'] as int);
     }
-    return buildSnapshot(tracks, playlists.values.toList());
+    return buildSnapshot(tracks, playlists.values.toList(), remote: {
+      for (final s in readSources(db))
+        if (s.remote) s.id,
+    });
   } finally {
     db.close();
   }
@@ -65,7 +68,41 @@ String _stem(String path) {
 
 const variousArtists = 'Various artists';
 
-Snapshot buildSnapshot(List<Track> tracks, List<Playlist> playlists) {
+/// Finds songs that are in more than one music place, such as on this device
+/// and on the NAS. Returns the tracks to list, copies on this device first,
+/// and the others by the id of the track that stands for them.
+(List<Track>, Map<int, List<Track>>) _withoutCopies(List<Track> tracks, Set<int> remote) {
+  if (tracks.every((t) => t.sourceId == tracks.first.sourceId)) return (tracks, const {});
+  int rank(Track t) => !remote.contains(t.sourceId) ? 0 : (t.offline.isNotEmpty ? 1 : 2);
+  final bySong = <String, List<Track>>{};
+  final copies = <int, List<Track>>{};
+  final hidden = <int>{};
+  final ordered = [
+    for (var r = 0; r < 3; r++) ...tracks.where((t) => rank(t) == r),
+  ];
+  for (final t in ordered) {
+    // Without these two, equal names say little about the song.
+    if (t.titleMissing || t.artist.isEmpty) continue;
+    final same = bySong.putIfAbsent([looseKey(t.title), looseKey(t.artist), looseKey(t.album), t.disc, t.track].join('\n'), () => []);
+    var found = false;
+    for (final s in same) {
+      if ((s.durationMs - t.durationMs).abs() > 1500) continue;
+      final others = copies[s.id] ?? const [];
+      // Twice in one place is for the owner to see and sort out.
+      if (s.sourceId == t.sourceId || others.any((o) => o.sourceId == t.sourceId)) continue;
+      copies[s.id] = [...others, t];
+      hidden.add(t.id);
+      if (t.favourite) s.favourite = true;
+      found = true;
+      break;
+    }
+    if (!found) same.add(t);
+  }
+  return (hidden.isEmpty ? tracks : tracks.where((t) => !hidden.contains(t.id)).toList(), copies);
+}
+
+Snapshot buildSnapshot(List<Track> all, List<Playlist> playlists, {Set<int> remote = const {}}) {
+  final (tracks, copies) = _withoutCopies(all, remote);
   final keys = <String, String>{};
   String key(String s) => keys[s] ??= sortKey(s);
 
@@ -162,7 +199,13 @@ Snapshot buildSnapshot(List<Track> tracks, List<Playlist> playlists) {
     years: yearList,
     folders: finish(folders.values),
     playlists: playlists,
-    byId: {for (final t in tracks) t.id: t},
+    byId: {
+      for (final t in tracks) ...{
+        t.id: t,
+        for (final c in copies[t.id] ?? const <Track>[]) c.id: t,
+      },
+    },
+    copies: copies,
   );
 }
 

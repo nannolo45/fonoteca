@@ -172,6 +172,7 @@ class Snapshot {
     this.folders = const [],
     this.playlists = const [],
     this.byId = const {},
+    this.copies = const {},
   });
 
   final List<Track> tracks;
@@ -182,7 +183,12 @@ class Snapshot {
   final List<Group> years;
   final List<Group> folders;
   final List<Playlist> playlists;
+
+  /// Includes hidden copies, which lead to the track shown in their place.
   final Map<int, Track> byId;
+
+  /// Track id to the same song in other music places, which is not listed.
+  final Map<int, List<Track>> copies;
 }
 
 /// Fields the user, the cleaner or the online lookup may override.

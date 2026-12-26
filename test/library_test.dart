@@ -13,8 +13,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 var _id = 0;
-Track track(String path, {String title = '', String artist = '', String album = '', String albumArtist = '', String genre = '', int n = 0, int ms = 200000}) => Track(
-  id: ++_id, sourceId: 1, path: path, title: title.isEmpty ? path.split('/').last : title, artist: artist, album: album, //
+Track track(String path, {String title = '', String artist = '', String album = '', String albumArtist = '', String genre = '', int n = 0, int ms = 200000, int source = 1}) => Track(
+  id: ++_id, sourceId: source, path: path, title: title.isEmpty ? path.split('/').last : title, artist: artist, album: album, //
   albumArtist: albumArtist, genre: genre, composer: '', year: 0, track: n, disc: 0, compilation: false, durationMs: ms, bitrate: 0,
   sampleRate: 44100, bitDepth: 0, codec: 'MP3', lossless: false, size: 1, added: 0, modified: 0, art: '', offline: '',
   titleMissing: title.isEmpty, plays: 0, lastPlayed: 0, favourite: false,
@@ -43,6 +43,19 @@ void main() {
     expect(splitArtists('Mina; Lucio Battisti'), ['Mina', 'Lucio Battisti']);
     expect(splitArtists('Little Feat'), ['Little Feat']);
     expect(splitArtists('Daft Punk'), ['Daft Punk']);
+  });
+
+  test('lists a song once when it is on the device and on the NAS', () {
+    Track song(String path, int source, {int ms = 200000}) => track(path, title: 'Teardrop', artist: 'Massive Attack', album: 'Mezzanine', n: 3, source: source, ms: ms);
+    final nas = song('Mezzanine/03.flac', 2);
+    final local = song('/m/03.mp3', 1, ms: 200400);
+    final twice = song('/m/copy.mp3', 1);
+    final live = song('Live/03.flac', 2, ms: 260000);
+    final s = buildSnapshot([nas, local, twice, live], [], remote: {2});
+    expect(s.tracks, [local, twice, live]);
+    expect(s.byId[nas.id], local);
+    expect(s.copies[local.id], [nas]);
+    expect(buildSnapshot([nas], [], remote: {2}).tracks, [nas]);
   });
 
   test('groups albums without album artist by folder', () {

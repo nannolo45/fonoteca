@@ -273,7 +273,9 @@ class Store extends ChangeNotifier {
   void setFavourite(Iterable<Track> tracks, bool on) {
     for (final t in tracks) {
       t.favourite = on;
-      db.execute('UPDATE tracks SET favourite = ? WHERE id = ?', [on ? 1 : 0, t.id]);
+      for (final id in [t.id, ...?library.copies[t.id]?.map((c) => c.id)]) {
+        db.execute('UPDATE tracks SET favourite = ? WHERE id = ?', [on ? 1 : 0, id]);
+      }
     }
     notifyListeners();
   }
@@ -295,6 +297,7 @@ class Store extends ChangeNotifier {
       years: library.years,
       folders: library.folders,
       byId: library.byId,
+      copies: library.copies,
       playlists: lists.values.toList(),
     );
     notifyListeners();
@@ -343,7 +346,13 @@ class Store extends ChangeNotifier {
     final touched = <int, Map<String, Object>>{};
     db.execute('BEGIN IMMEDIATE');
     try {
-      for (final c in changes) {
+      for (final c in [
+        for (final c in changes) ...[
+          c,
+          // Copies in other places change along, or they would show up again.
+          for (final t in library.copies[c.trackId] ?? const <Track>[]) (trackId: t.id, field: c.field, value: c.value),
+        ],
+      ]) {
         if (!editableFields.contains(c.field)) throw ArgumentError.value(c.field, 'field');
         final row = db.select('SELECT ${c.field} AS v FROM tracks WHERE id = ?', [c.trackId]);
         if (row.isEmpty || row.first['v'] == c.value) continue;

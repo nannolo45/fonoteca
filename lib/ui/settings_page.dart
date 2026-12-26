@@ -13,7 +13,7 @@ class SettingsPage extends StatelessWidget {
     builder: (context, _) {
       final theme = Theme.of(context);
       final counts = <int, int>{};
-      for (final t in store.library.tracks) {
+      for (final t in store.library.tracks.followedBy(store.library.copies.values.expand((c) => c))) {
         counts.update(t.sourceId, (n) => n + 1, ifAbsent: () => 1);
       }
       Widget heading(String s) => Padding(padding: const EdgeInsets.fromLTRB(16, 24, 16, 6), child: Text(s, style: theme.textTheme.titleLarge));
