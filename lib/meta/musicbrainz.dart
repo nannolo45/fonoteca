@@ -92,14 +92,18 @@ class MusicBrainz {
     if (title.isEmpty) return null;
     final various = album.artist.isEmpty || album.artist == variousArtists;
     final artist = repairMojibake(withoutFeat(album.artist));
-    final found = await _get('release', {
-      'query': 'release:${_quote(title)}${various ? '' : ' AND artist:${_quote(artist)}'}',
-      'limit': '50',
-    });
+    Future<List<Map<String, Object?>>> search(String who) async =>
+        _list((await _get('release', {'query': 'release:${_quote(title)}$who', 'limit': '50'}))['releases']);
+    var found = await search(various ? '' : ' AND artist:${_quote(artist)}');
+    String? alias;
+    if (found.isEmpty && !various) {
+      alias = await _artistByAlias(artist);
+      if (alias != null) found = await search(' AND arid:$alias');
+    }
     final candidates = <(double, String, String)>[];
-    for (final r in _list(found['releases'])) {
+    for (final r in found) {
       final names = similarity(title, _searchable('${r['title']}'));
-      final who = various ? 0.8 : _sameArtist(artist, r['artist-credit']);
+      final who = various ? 0.8 : (alias != null ? 1.0 : _sameArtist(artist, r['artist-credit']));
       final count = (r['track-count'] as int?) ?? 0;
       final gapInCount = (count - album.tracks.length).abs();
       // Prefer the edition with the right number of tracks. Owning part of an
@@ -128,6 +132,18 @@ class MusicBrainz {
     }
     return best;
   }
+
+  /// Album and song searches only know an artist's main name, so "Utada Hikaru"
+  /// finds nothing filed under 宇多田ヒカル. Remembered, since whole libraries
+  /// are looked up in one go.
+  Future<String?> _artistByAlias(String name) => _aliases[looseKey(name)] ??= () async {
+    final r = await _get('artist', {'query': 'alias:${_quote(name)} OR artist:${_quote(name)}', 'limit': '5'});
+    for (final a in _list(r['artists'])) {
+      if (_sameArtist(name, [{'name': a['name'], 'artist': a}]) > 0.95) return '${a['id']}';
+    }
+    return null;
+  }()..ignore();
+  final _aliases = <String, Future<String?>>{};
 
   Future<AlbumMatch> _compare(Album album, String id, double nameScore, String artist, String title) async {
     final r = await _get('release/$id', {'inc': 'recordings+artist-credits+release-groups+genres'});
@@ -175,15 +191,19 @@ class MusicBrainz {
     // The title alone fits far too many songs.
     if (artist.isEmpty || title.isEmpty || t.durationMs <= 0) return const [];
     final live = _liveWord.hasMatch(title);
-    final found = await _get('recording', {
-      'query': 'recording:${_quote(title)} AND artist:${_quote(artist)} AND status:official'
-          '${live ? '' : ' AND NOT secondarytype:live'}'
+    Future<List<Map<String, Object?>>> search(String who) async => _list((await _get('recording', {
+      'query': 'recording:${_quote(title)} AND $who AND status:official${live ? '' : ' AND NOT comment:live'}'
           ' AND dur:[${t.durationMs < 8000 ? 0 : t.durationMs - 8000} TO ${t.durationMs + 8000}]',
-      'limit': '50',
-    });
+      'limit': '100',
+    }))['recordings']);
+    var found = await search('artist:${_quote(artist)}');
+    if (found.isEmpty) {
+      final alias = await _artistByAlias(artist);
+      if (alias != null) found = await search('arid:$alias');
+    }
 
     final songs = <(double, Map<String, Object?>)>[];
-    for (final r in _list(found['recordings'])) {
+    for (final r in found) {
       if (r['video'] == true || (!live && '${r['disambiguation']}'.contains(_liveWord))) continue;
       final names = similarity(title, withoutFeat('${r['title']}'));
       final who = _sameArtist(artist, r['artist-credit']);
@@ -235,10 +255,12 @@ class MusicBrainz {
     propose('artist', t.artist, by, sure);
     if (homes.isNotEmpty) {
       final home = homes.first;
+      // Vinyl editions number tracks "A1", so take the number from another edition.
+      final track = homes.where((h) => h.id == home.id && h.track > 0).firstOrNull?.track ?? 0;
       final only = home.rank == 0 && homes.where((h) => h.rank == 0).every((h) => h.id == home.id);
       propose('album', t.album, home.title, sure && only);
       if (home.artist != by) propose('album_artist', t.albumArtist, home.artist, sure && only);
-      if (t.track == 0) propose('track', 0, home.track, sure && only);
+      if (t.track == 0) propose('track', 0, track, sure && only);
       if (t.year == 0) propose('year', 0, _year(home.date == '9999' ? '' : home.date) ?? 0, sure && only);
     }
     return fixes;

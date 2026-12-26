@@ -142,7 +142,8 @@ void main() {
     ('Wonderwall', 'Oasis', 258, "(What’s the Story) Morning Glory?"),
     ('Mezzanine Of Nowhere', 'Massive Attack', 200, null),
     ('Teardrop', 'Massive Attack', 90, null),
-    ('Blue Monday', 'New Order', 450, 'Blue Monday'),
+    ('Blue Monday', 'New Order', 450, 'Power, Corruption & Lies'),
+    ('First Love', 'Utada Hikaru', 258, 'First Love'),
   ];
   for (final (title, artist, seconds, album) in songs) {
     test('song: $title, $artist, $seconds s', () async {
@@ -156,6 +157,21 @@ void main() {
       expect(fixes.where((f) => f.field == 'album').firstOrNull?.after, album);
     }, timeout: const Timeout(Duration(minutes: 3)), skip: !live);
   }
+
+  test('cover', () async {
+    final found = await raw('release', {'query': 'release:"Mezzanine" AND artist:"Massive Attack"', 'limit': '5'});
+    final r = (found['releases'] as List).first as Map;
+    AlbumMatch match(String release, String group) => AlbumMatch(releaseId: release, groupId: group, title: '', artist: '', year: 0, genre: '', pairs: const [], score: 1);
+    final group = '${(r['release-group'] as Map)['id']}';
+    // An edition nobody photographed falls back to the album's own cover.
+    for (final m in [match('${r['id']}', group), match('00000000-0000-4000-8000-000000000000', group)]) {
+      final bytes = (await mb.cover(m))!;
+      // ignore: avoid_print
+      print('cover ${bytes.length} bytes');
+      expect(bytes.length, greaterThan(20000));
+      expect(bytes[0] == 0xff && bytes[1] == 0xd8 || bytes[0] == 0x89, isTrue);
+    }
+  }, timeout: const Timeout(Duration(minutes: 3)), skip: !live);
 }
 
 bool sameWords(String a, String b) => a.toLowerCase().replaceAll(RegExp(r"[^\p{L}\p{N}]", unicode: true), '') == b.toLowerCase().replaceAll(RegExp(r"[^\p{L}\p{N}]", unicode: true), '');
