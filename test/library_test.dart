@@ -226,10 +226,10 @@ void main() {
       // An unplugged drive must not empty the library.
       Directory('${dir.path}/music').renameSync('${dir.path}/gone');
       r = await scan();
-      expect(r.failed.keys, ['Music']);
+      expect(r.failed.keys, [1]);
       Directory('${dir.path}/music').createSync();
       r = await scan();
-      expect(r.failed.keys, ['Music']);
+      expect(r.failed.keys, [1]);
       expect(d.select('SELECT count(*) c FROM tracks').first['c'], 2);
       d.close();
       expect(loadSnapshot(db).albums.single.tracks, hasLength(2));

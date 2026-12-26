@@ -82,7 +82,7 @@ class Store extends ChangeNotifier {
   final ValueNotifier<Activity?> writing = ValueNotifier(null);
 
   /// Problems per source from the last scan.
-  final ValueNotifier<Map<String, String>> sourceErrors = ValueNotifier(const {});
+  final ValueNotifier<Map<int, String>> sourceErrors = ValueNotifier(const {});
   final StreamController<String> _messages = StreamController.broadcast();
   Stream<String> get messages => _messages.stream;
   void say(String message) => _messages.add(message);
@@ -213,6 +213,11 @@ class Store extends ChangeNotifier {
   }
 
   Future<void> addSource(SourceInfo s, {String password = ''}) async {
+    for (final old in sources) {
+      if (old.kind == s.kind && old.host == s.host && old.share == s.share && old.root == s.root && old.user == s.user) {
+        return s.hasPassword ? changePassword(old, password) : unawaited(scan());
+      }
+    }
     db.execute('INSERT INTO sources(kind, name, root, host, share, user, auto) VALUES(?, ?, ?, ?, ?, ?, ?)', [
       s.kind.name, s.name, s.root, s.host, s.share, s.user, s.auto ? 1 : 0, //
     ]);
@@ -244,7 +249,7 @@ class Store extends ChangeNotifier {
     }
     db.execute('DELETE FROM sources WHERE id = ?', [s.id]);
     sources = readSources(db);
-    sourceErrors.value = {...sourceErrors.value}..remove(s.name);
+    sourceErrors.value = {...sourceErrors.value}..remove(s.id);
     await server.reset(s.id);
     if (s.hasPassword) await passwords.delete(s.id);
     await reload();

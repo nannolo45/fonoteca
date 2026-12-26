@@ -41,8 +41,8 @@ class ScanResult {
   int updated = 0;
   int removed = 0;
 
-  /// Source name to the reason it could not be read.
-  final Map<String, String> failed = {};
+  /// Source id to the reason it could not be read.
+  final Map<int, String> failed = {};
   bool get changed => added + updated + removed > 0;
 }
 
@@ -109,7 +109,7 @@ Future<ScanResult> runScan(ScanRequest request, void Function(ScanProgress) repo
         }
         await _syncSource(db, request, source, store, listing, result, report);
       } on Object catch (e) {
-        result.failed[source.name] = source.remote ? friendlyNetworkError(e) : _localError(source, e);
+        result.failed[source.id] = source.remote ? friendlyNetworkError(e) : _localError(source, e);
       } finally {
         try {
           await store?.close();

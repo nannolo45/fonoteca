@@ -39,10 +39,10 @@ class SettingsPage extends StatelessWidget {
                 leading: Icon(s.kind == SourceKind.shared ? Icons.folder_shared_outlined : s.remote ? Icons.dns_outlined : (s.auto ? Icons.smartphone_rounded : Icons.folder_outlined)),
                 title: Text(s.name),
                 subtitle: Text(
-                  store.sourceErrors.value.containsKey(s.name)
-                      ? '${store.sourceErrors.value[s.name]}${s.hasPassword ? ' Tap to enter the password.' : ''}'
+                  store.sourceErrors.value.containsKey(s.id)
+                      ? '${store.sourceErrors.value[s.id]}${s.hasPassword ? ' Tap to enter the password.' : ''}'
                       : '${count(counts[s.id] ?? 0, 'song')} · ${_where(s)}',
-                  style: store.sourceErrors.value.containsKey(s.name) ? theme.textTheme.bodySmall!.copyWith(color: theme.colorScheme.error) : null,
+                  style: store.sourceErrors.value.containsKey(s.id) ? theme.textTheme.bodySmall!.copyWith(color: theme.colorScheme.error) : null,
                 ),
                 onTap: !s.hasPassword
                     ? null
