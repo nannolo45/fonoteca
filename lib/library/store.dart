@@ -10,6 +10,7 @@ import 'package:sqlite3/sqlite3.dart' show Database;
 
 import '../meta/cleaner.dart';
 import '../meta/musicbrainz.dart';
+import '../player/equalizer.dart';
 import '../player/player.dart';
 import '../sources/source.dart';
 import '../sources/stream_server.dart';
@@ -52,12 +53,20 @@ class Store extends ChangeNotifier {
     }
     sources = readSources(db);
     server = StreamServer(_loginFor);
+    equalizer = Equalizer(
+      saved: setting('equalizer'),
+      save: (s) => set('equalizer', s, notify: false),
+      setFilters: (f) => player.setEngineOption('af', f),
+      command: (c) => player.engineCommand(c),
+    );
     player = PlayerController(
       urlFor: _addressOf,
       onPlayed: _played,
       onError: say,
-      mpv: {'replaygain': replayGain},
+      mpv: {'replaygain': replayGain, 'af': equalizer.filters},
     );
+    unawaited(player.engineOption('command-list').then((c) => equalizer.live = Equalizer.canTune(c)));
+    player.current.addListener(() => equalizer.sampleRate = player.track?.sampleRate ?? 0);
   }
 
   final String dataDir;
@@ -66,6 +75,7 @@ class Store extends ChangeNotifier {
   late final Database db;
   late final StreamServer server;
   late final PlayerController player;
+  late final Equalizer equalizer;
   final Map<String, String> _settings = {};
   final Map<int, String> _passwords = {};
 
@@ -687,6 +697,7 @@ class Store extends ChangeNotifier {
     _saveTimer?.cancel();
     _saveClock?.cancel();
     _stopLookup = true;
+    equalizer.dispose();
     await player.dispose();
     await server.close();
     _online.close();

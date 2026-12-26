@@ -93,6 +93,16 @@ class PlayerController {
     if (native is mk.NativePlayer) await native.setProperty(key, value);
   }
 
+  Future<String> engineOption(String key) async {
+    final native = _player.platform;
+    return native is mk.NativePlayer ? native.getProperty(key) : '';
+  }
+
+  Future<void> engineCommand(List<String> command) async {
+    final native = _player.platform;
+    if (native is mk.NativePlayer) await native.command(command);
+  }
+
   /// Runs engine calls one after another; a newer jump cancels older ones.
   Future<void> _enqueue(Future<void> Function() job) => _work = _work.then((_) => job()).catchError((Object e) => onError('$e'));
 

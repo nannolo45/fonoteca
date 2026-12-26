@@ -75,6 +75,10 @@ jobs:
       - uses: subosito/flutter-action@v2
         with: { flutter-version: "${{ env.FLUTTER_VERSION }}", cache: true }
       - run: flutter build windows --release
+      - name: Test the equalizer with the audio engine that ships on Windows
+        run: |
+          $env:LIBMPV_LIBRARY_PATH = "$PWD\build\windows\x64\runner\Release\libmpv-2.dll"
+          flutter test test/equalizer_test.dart
       - uses: actions/upload-artifact@v4
         with: { name: fonoteca-windows, path: build/windows/x64/runner/Release }
 

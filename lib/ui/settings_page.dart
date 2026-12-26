@@ -5,13 +5,14 @@ import '../update/update_tile.dart';
 import '../update/updater.dart';
 import 'add_source.dart';
 import 'common.dart';
+import 'equalizer_sheet.dart';
 
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([store, store.sourceErrors, store.scanning]),
+    listenable: Listenable.merge([store, store.equalizer, store.sourceErrors, store.scanning]),
     builder: (context, _) {
       final theme = Theme.of(context);
       final counts = <int, int>{};
@@ -105,6 +106,11 @@ class SettingsPage extends StatelessWidget {
               },
             ),
             heading('Playback'),
+            ListTile(
+              title: const Text('Equalizer'),
+              trailing: Text(store.equalizer.on ? store.equalizer.profile : 'Off', style: theme.textTheme.bodyMedium),
+              onTap: () => showEqualizer(context),
+            ),
             choice('Even out loudness', 'replaygain', const {'no': 'Off', 'track': 'Per song', 'album': 'Per album'}, store.replayGain, store.setReplayGain),
             heading('Appearance'),
             choice(

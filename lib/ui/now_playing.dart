@@ -8,6 +8,7 @@ import '../player/player.dart';
 import 'actions.dart';
 import 'common.dart';
 import 'detail_page.dart';
+import 'equalizer_sheet.dart';
 import 'theme.dart';
 
 void openNowPlaying(BuildContext context) {
@@ -176,6 +177,7 @@ class PlayerBar extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
                     FavouriteButton(t),
+                    const EqualizerButton(),
                     IconButton(tooltip: 'Queue', onPressed: () => showQueue(context), icon: const Icon(Icons.queue_music_rounded)),
                     if (roomy) const SizedBox(width: 160, child: VolumeSlider()),
                   ],
@@ -439,6 +441,7 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
               ),
               centerTitle: true,
               actions: [
+                const EqualizerButton(),
                 IconButton(onPressed: () => showTrackActions(context, [t]), icon: const Icon(Icons.more_vert_rounded), tooltip: 'More'),
                 const SizedBox(width: 4),
               ],
