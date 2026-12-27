@@ -1,1 +1,1 @@
-- New versions now arrive inside the app: open Settings to check, or wait for the message at startup
+- New versions now arrive inside the app: look in Settings, or wait for the message at startup

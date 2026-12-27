@@ -1,0 +1,10 @@
+// Maven Central often turns away shared build machines (429), so try the mirror that Google runs first.
+def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+beforeSettings { s ->
+  s.pluginManagement.repositories { maven { url = mirror }; google(); gradlePluginPortal(); mavenCentral() }
+  if (gradle.parent != null) s.dependencyResolutionManagement.repositories { maven { url = mirror } }
+}
+if (gradle.parent == null) allprojects {
+  buildscript { repositories { maven { url = mirror }; google() } }
+  repositories { maven { url = mirror } }
+}
